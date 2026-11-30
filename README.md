@@ -755,7 +755,7 @@ GET    /api/v1/users/me          — current user info (secured)
 
 GET    /api/v1/users             — list users (ROLE_ADMIN)
 
-PUT    /api/v1/users/{username}  — update password (own, or any as ROLE_ADMIN)
+PUT    /api/v1/users/{username}  — update password (own: needs currentPassword, threat #12; any as ROLE_ADMIN)
 
 DELETE /api/v1/users/{username}  — delete user (ROLE_ADMIN)
 ```

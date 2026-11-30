@@ -122,6 +122,7 @@ public class UserControllerTest extends AbstractIntegrationTest {
     @Order(4)
     void testUpdateUser() throws Exception {
         Map<String, Object> user = Map.of(
+                "currentPassword", "Pass1!word",
                 "password", "NewPass1!word"
         );
         mockMvc
@@ -219,6 +220,7 @@ public class UserControllerTest extends AbstractIntegrationTest {
 
         // Attempt to smuggle an admin role through the self-service update body.
         Map<String, Object> escalation = Map.of(
+                "currentPassword", "Escpass1!word",
                 "password", "Escpass2!word",
                 "roles", List.of("ROLE_ADMIN")
         );
@@ -231,5 +233,26 @@ public class UserControllerTest extends AbstractIntegrationTest {
         // The smuggled role must be ignored: the user is still only a ROLE_USER.
         AppUser stored = userRepository.findByUsername("escuser").orElseThrow();
         assertEquals(Set.of(Role.ROLE_USER), stored.getRoles());
+    }
+
+    // Threat #12: a token alone can't change the owner's password; the current one is required.
+    @Test
+    @Order(11)
+    void testSelfPasswordChangeRequiresCurrentPassword() throws Exception {
+        var self = jwt().jwt(j -> j.subject("escuser").claim("preferred_username", "escuser").claim("tenant_id", "tenant-test"))
+                .authorities(new SimpleGrantedAuthority("ROLE_USER"));
+
+        mockMvc.perform(put("/api/v1/users/escuser").with(self)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(Map.of("password", "Hijack1!word"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(put("/api/v1/users/escuser").with(self)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(Map.of(
+                                "currentPassword", "Wrong1!word", "password", "Hijack1!word"))))
+                .andExpect(status().isForbidden());
+
+        AppUser stored = userRepository.findByUsername("escuser").orElseThrow();
+        assertTrue(passwordEncoder.matches("Escpass2!word", stored.getPassword()), "password unchanged");
     }
 }

@@ -5,6 +5,7 @@ import com.example.taskmanager.audit.AuditService;
 import com.example.taskmanager.dto.UserUpdateDto;
 import com.example.taskmanager.enumration.Role;
 import com.example.taskmanager.exception.AppUserNotFoundException;
+import com.example.taskmanager.exception.CurrentPasswordMismatchException;
 import com.example.taskmanager.model.AppUser;
 import com.example.taskmanager.repository.AppUserRepository;
 import com.example.taskmanager.tenant.TenantContext;
@@ -99,6 +100,11 @@ public class AppUserService implements UserDetailsService {
         // Only the password is updatable; roles are never bound from the body, so a user
         // can't grant themselves ROLE_ADMIN.
         if (updates.password() != null) {
+            // A stolen token alone must not be enough to take the account over (threat #12).
+            if (actingUser.equals(username) && (updates.currentPassword() == null
+                    || !passwordEncoder.matches(updates.currentPassword(), existingUser.getPassword()))) {
+                throw new CurrentPasswordMismatchException();
+            }
             existingUser.setPassword(passwordEncoder.encode(updates.password()));
             // Audit only the cross-user case: an admin resetting someone else's password.
             if (!actingUser.equals(username)) {

@@ -58,6 +58,12 @@ public class GlobalExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
     }
 
+    @ExceptionHandler(CurrentPasswordMismatchException.class)
+    public ProblemDetail handleCurrentPasswordMismatch(CurrentPasswordMismatchException ex) {
+        meterRegistry.counter("http.errors.total", "type", "CurrentPasswordMismatchException", "status", "403").increment();
+        return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, ex.getMessage());
+    }
+
     // @PreAuthorize denials throw inside the method, so the catch-all would make them 500s, not 403s.
     @ExceptionHandler(AccessDeniedException.class)
     public ProblemDetail handleAccessDenied(AccessDeniedException ex) {
