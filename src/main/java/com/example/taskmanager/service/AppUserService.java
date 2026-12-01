@@ -10,6 +10,7 @@ import com.example.taskmanager.model.AppUser;
 import com.example.taskmanager.repository.AppUserRepository;
 import com.example.taskmanager.tenant.TenantContext;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -93,7 +94,11 @@ public class AppUserService implements UserDetailsService {
     }
 
     @Transactional
-    public AppUser updateUser(String username, UserUpdateDto updates, String actingUser) {
+    public AppUser updateUser(String username, UserUpdateDto updates, String actingUser, boolean isAdmin) {
+        // Ownership is enforced here, not only in the controller (threat #10).
+        if (!isAdmin && !actingUser.equals(username)) {
+            throw new AccessDeniedException("Only the user or an admin can update this account");
+        }
         AppUser existingUser = userRepository.findByUsername(username)
                 .orElseThrow(() -> new AppUserNotFoundException("Username doesn't exist"));
 

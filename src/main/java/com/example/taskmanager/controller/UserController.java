@@ -55,10 +55,7 @@ public class UserController {
 
     @PutMapping("/{username}")
     public ResponseEntity<UserResponseDto> updateUser(@PathVariable String username, @RequestBody @Valid UserUpdateDto userUpdates, Authentication authentication) {
-        if (!authentication.getName().equals(username) && authentication.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_ADMIN"))) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-        AppUser updated = userService.updateUser(username, userUpdates, authentication.getName());
+        AppUser updated = userService.updateUser(username, userUpdates, authentication.getName(), isAdmin(authentication));
         return ResponseEntity.ok(UserResponseDto.from(updated));
     }
 
@@ -67,5 +64,9 @@ public class UserController {
     public ResponseEntity<Void> deleteUser(@PathVariable String username) {
         userService.deleteUser(username);
         return ResponseEntity.noContent().build();
+    }
+
+    private static boolean isAdmin(Authentication authentication) {
+        return authentication.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
     }
 }
