@@ -62,6 +62,8 @@ class ActuatorExposureTest extends AbstractIntegrationTest {
         HttpResponse<String> prometheus = get(managementPort, "/actuator/prometheus");
         assertThat(prometheus.statusCode()).isEqualTo(200);
         assertThat(prometheus.body()).contains("jvm_memory_used_bytes");
+        // Pool metrics survive the tenant-resetting DataSource wrapper (threat #25).
+        assertThat(prometheus.body()).contains("hikaricp_connections");
 
         // UP or DOWN depending on test services; status only either way.
         HttpResponse<String> health = get(managementPort, "/actuator/health");

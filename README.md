@@ -541,7 +541,8 @@ JWT  tenant_id claim
   → TenantFilter            (reads the claim, binds it to a request-scoped TenantContext)
   → CurrentTenantResolver   (Hibernate asks "which tenant?" per unit of work)
   → TenantConnectionProvider(runs set_config('app.current_tenant', …) on the pooled connection,
-                             and resets it on release so nothing leaks across requests)
+                             and resets it on release so nothing leaks across requests; the pool's
+                             DataSource also clears it on every borrow, as a second line, threat #25)
   → RLS policy              (USING / WITH CHECK: tenant_id = current_setting('app.current_tenant'))
 ```
 
