@@ -40,6 +40,10 @@ public class OutboxEvent {
 
     private String topic;
 
+    // RLS: request code may only stage rows for its own tenant (V14, threat #21).
+    @Column(name = "tenant_id", nullable = false, updatable = false)
+    private String tenantId;
+
     @JdbcTypeCode(SqlTypes.JSON)
     private String payload;
 

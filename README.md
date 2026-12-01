@@ -698,6 +698,10 @@ OutboxRelay  (@Scheduled)  claim unpublished rows (FOR UPDATE SKIP LOCKED) → s
   unpublished and the relay retries on the next poll (verified by stopping Kafka, creating a task, and
   watching it publish on recovery).
 - **Safe concurrent relaying** — `FOR UPDATE SKIP LOCKED` lets multiple instances relay without double-publishing.
+- **Tenant-isolated** — outbox rows carry the task's `tenant_id` and the table has RLS (`V14`, threat #21):
+  request code can only insert events for its own tenant and can't read any, since payloads hold task
+  titles and descriptions. Only the relay's jobs see every tenant's rows, by switching on a
+  transaction-scoped relay mode (`SET LOCAL app.outbox_relay = 'on'`).
 - **At-least-once** — a crash between send and mark-published may redeliver; consumers are idempotent
   (embedding upsert/delete by deterministic id), so that's safe.
 - Published rows are pruned by a scheduled cleanup; `outbox_published_total` / `outbox_publish_failed_total`

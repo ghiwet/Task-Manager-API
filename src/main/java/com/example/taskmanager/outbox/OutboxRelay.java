@@ -4,6 +4,7 @@ import com.example.taskmanager.event.TaskEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,10 @@ import java.util.concurrent.TimeUnit;
  * with FOR UPDATE SKIP LOCKED (safe across instances), sending each and marking it published only
  * after Kafka acknowledges. A failed send leaves the row unpublished for the next poll, so an event
  * is never lost — at worst redelivered (consumers are idempotent). A second job prunes old rows.
+ *
+ * <p>The outbox is RLS-protected (V14, threat #21): rows of every tenant are visible only in relay
+ * mode, which each job switches on with {@code SET LOCAL} at the start of its own transaction, so it
+ * never outlives the job or reaches other code on the pooled connection.
  */
 @Component
 public class OutboxRelay {
@@ -31,10 +36,12 @@ public class OutboxRelay {
     private final KafkaTemplate<String, TaskEvent> kafkaTemplate;
     private final JsonMapper jsonMapper;
     private final MeterRegistry meterRegistry;
+    private final JdbcTemplate jdbcTemplate;
 
     public OutboxRelay(OutboxRepository outboxRepository, KafkaTemplate<String, TaskEvent> kafkaTemplate,
-                       JsonMapper jsonMapper, MeterRegistry meterRegistry) {
+                       JsonMapper jsonMapper, MeterRegistry meterRegistry, JdbcTemplate jdbcTemplate) {
         this.outboxRepository = outboxRepository;
+        this.jdbcTemplate = jdbcTemplate;
         this.kafkaTemplate = kafkaTemplate;
         this.jsonMapper = jsonMapper;
         this.meterRegistry = meterRegistry;
@@ -43,6 +50,7 @@ public class OutboxRelay {
     @Scheduled(fixedDelayString = "${outbox.relay.poll-interval-ms:2000}")
     @Transactional
     public void relay() {
+        enterRelayMode();
         List<OutboxEvent> batch = outboxRepository.lockUnpublishedBatch(BATCH_SIZE);
         for (OutboxEvent row : batch) {
             try {
@@ -64,10 +72,16 @@ public class OutboxRelay {
     @Scheduled(fixedDelayString = "${outbox.cleanup.interval-ms:3600000}")
     @Transactional
     public void cleanupPublished() {
+        enterRelayMode();
         Instant cutoff = Instant.now().minus(72, ChronoUnit.HOURS);
         int deleted = outboxRepository.deletePublishedBefore(cutoff);
         if (deleted > 0) {
             log.info("Pruned {} published outbox rows older than {}", deleted, cutoff);
         }
+    }
+
+    // Transaction-scoped: shares the JPA transaction's connection and resets at commit/rollback.
+    private void enterRelayMode() {
+        jdbcTemplate.queryForObject("SELECT set_config('app.outbox_relay', 'on', true)", String.class);
     }
 }

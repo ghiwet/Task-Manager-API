@@ -213,6 +213,7 @@ public class TaskService {
                 .aggregateId(String.valueOf(task.getId()))
                 .eventType(eventType.name())
                 .topic(KafkaConfig.TASK_EVENTS_TOPIC)
+                .tenantId(task.getTenantId())
                 .payload(jsonMapper.writeValueAsString(event))
                 .build();
         outboxRepository.save(outboxEvent);
