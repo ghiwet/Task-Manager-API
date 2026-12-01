@@ -749,7 +749,7 @@ GET    /api/v1/tasks/search/all — search every task in the tenant (ROLE_ADMIN)
 
 ### 👤 User Endpoints
 ```
-POST   /api/v1/users/register    — register user (validated username + password)
+POST   /api/v1/users/register    — register yourself (tenant from your token; admins may register others, threat #11)
 
 GET    /api/v1/users/me          — current user info (secured)
 

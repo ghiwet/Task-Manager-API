@@ -3,6 +3,7 @@ package com.example.taskmanager;
 import com.example.taskmanager.dto.TaskCreateDto;
 import com.example.taskmanager.dto.TaskDto;
 import com.example.taskmanager.model.Task;
+import com.example.taskmanager.repository.AppUserRepository;
 import com.example.taskmanager.repository.TaskRepository;
 import com.example.taskmanager.tenant.TenantContext;
 import org.junit.jupiter.api.AfterEach;
@@ -26,6 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -80,6 +82,9 @@ class TenantIsolationTest extends AbstractIntegrationTest {
 
     @Autowired
     private TaskRepository taskRepository;
+
+    @Autowired
+    private AppUserRepository appUserRepository;
 
     @BeforeEach
     @AfterEach
@@ -239,19 +244,66 @@ class TenantIsolationTest extends AbstractIntegrationTest {
         String name = "shared-" + System.nanoTime() % 1_000_000;
         String body = "{\"username\":\"" + name + "\",\"password\":\"Str0ng!Pass\"}";
 
-        mockMvc.perform(post("/api/v1/users/register").with(user("registrar", TENANT_A))
+        mockMvc.perform(post("/api/v1/users/register").with(user(name, TENANT_A))
                         .contentType("application/json").content(body))
                 .andExpect(status().isCreated());
 
-        String sameTenant = mockMvc.perform(post("/api/v1/users/register").with(user("registrar", TENANT_A))
+        String sameTenant = mockMvc.perform(post("/api/v1/users/register").with(user(name, TENANT_A))
                         .contentType("application/json").content(body))
                 .andExpect(status().isConflict())
                 .andReturn().getResponse().getContentAsString();
-        String otherTenant = mockMvc.perform(post("/api/v1/users/register").with(user("registrar", TENANT_B))
+        String otherTenant = mockMvc.perform(post("/api/v1/users/register").with(user(name, TENANT_B))
                         .contentType("application/json").content(body))
                 .andExpect(status().isConflict())
                 .andReturn().getResponse().getContentAsString();
 
         assertEquals(sameTenant, otherTenant, "same response whichever tenant holds the name");
+    }
+
+    // Threat #11: the tenant comes from the token, never the body; members register only themselves.
+    @Test
+    void registrationTenantComesFromTheTokenNotTheBody() throws Exception {
+        String name = "self-" + System.nanoTime() % 1_000_000;
+        mockMvc.perform(post("/api/v1/users/register").with(user(name, TENANT_A))
+                        .contentType("application/json")
+                        .content("{\"username\":\"" + name + "\",\"password\":\"Str0ng!Pass\",\"tenantId\":\"" + TENANT_B + "\"}"))
+                .andExpect(status().isCreated());
+
+        assertTrue(findUserIn(TENANT_A, name), "user lands in the caller's tenant");
+        assertFalse(findUserIn(TENANT_B, name), "the body's tenantId is ignored");
+    }
+
+    @Test
+    void membersCannotRegisterOtherUsersButAdminsCan() throws Exception {
+        String other = "planted-" + System.nanoTime() % 1_000_000;
+        String body = "{\"username\":\"" + other + "\",\"password\":\"Str0ng!Pass\"}";
+
+        mockMvc.perform(post("/api/v1/users/register").with(user("member", TENANT_A))
+                        .contentType("application/json").content(body))
+                .andExpect(status().isForbidden());
+        assertFalse(findUserIn(TENANT_A, other));
+
+        mockMvc.perform(post("/api/v1/users/register")
+                        .with(jwt().jwt(j -> j.subject("boss").claim("preferred_username", "boss").claim("tenant_id", TENANT_A))
+                                .authorities(new SimpleGrantedAuthority("ROLE_USER"), new SimpleGrantedAuthority("ROLE_ADMIN")))
+                        .contentType("application/json").content(body))
+                .andExpect(status().isCreated());
+        assertTrue(findUserIn(TENANT_A, other), "an admin provisions into their own tenant");
+    }
+
+    @Test
+    void unauthenticatedRegistrationIsRejected() throws Exception {
+        mockMvc.perform(post("/api/v1/users/register").contentType("application/json")
+                        .content("{\"username\":\"anon-user\",\"password\":\"Str0ng!Pass\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private boolean findUserIn(String tenant, String username) {
+        TenantContext.setTenantId(tenant);
+        try {
+            return appUserRepository.findByUsername(username).isPresent();
+        } finally {
+            TenantContext.clear();
+        }
     }
 }

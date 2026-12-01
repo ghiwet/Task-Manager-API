@@ -45,11 +45,11 @@ public class UserController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<UserResponseDto> registerUser(@RequestBody @Valid UserRegistrationDto registration) {
+    public ResponseEntity<UserResponseDto> registerUser(@RequestBody @Valid UserRegistrationDto registration, Authentication authentication) {
         AppUser newUser = new AppUser();
         newUser.setUsername(registration.getUsername());
         newUser.setPassword(registration.getPassword());
-        AppUser created = userService.registerNewUser(newUser);
+        AppUser created = userService.registerNewUser(newUser, authentication.getName(), isAdmin(authentication));
         return ResponseEntity.status(HttpStatus.CREATED).body(UserResponseDto.from(created));
     }
 

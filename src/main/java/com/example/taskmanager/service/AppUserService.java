@@ -61,12 +61,17 @@ public class AppUserService implements UserDetailsService {
     }
 
     /**
-     * Registers a user in the caller's tenant. Usernames are global, so the existence check spans all
+     * Registers a user in the caller's tenant (taken from the token, never the request). Usernames are global, so the existence check spans all
      * tenants, and a name taken in another tenant gets the same 409 as one taken in this tenant (threat
      * #13). A concurrent registration that slips past the check hits the UNIQUE constraint and gets the
      * same 409, not a 500.
      */
-    public AppUser registerNewUser(AppUser newUser) {
+    public AppUser registerNewUser(AppUser newUser, String actingUser, boolean isAdmin) {
+        // Accounts come from Keycloak-provisioned identities: a member registers only themselves,
+        // so no one can plant extra accounts in their tenant; admins can provision others (threat #11).
+        if (!isAdmin && !newUser.getUsername().equals(actingUser)) {
+            throw new AccessDeniedException("Only an admin can register another user");
+        }
         if (userRepository.isUsernameTaken(newUser.getUsername())) {
             throw new IllegalStateException(USERNAME_TAKEN);
         }
