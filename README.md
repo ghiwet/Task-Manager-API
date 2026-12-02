@@ -465,7 +465,10 @@ an unreadable entry is just a logged miss.
 `GET /api/v1/tasks/search?q=…&completed=…` runs a keyword search over task title/description in
 **Elasticsearch**, with match **highlighting** and pagination. Results are always **scoped to the
 caller's owner and tenant** (Elasticsearch has no row-level security, so isolation is enforced in the
-query, mirroring the AI retriever). The index is kept in sync **event-driven** off the Kafka task
+query, mirroring the AI retriever). The tenant filter can't be skipped: `TaskSearchService` is the only
+code that queries the index, takes the tenant from the request context rather than its callers, and
+wraps every query in it — no tenant means no results, not every tenant's. `TenantScopeGuardTest` fails
+the build if another class queries Elasticsearch or a cache entry isn't keyed by tenant (threat #29). The index is kept in sync **event-driven** off the Kafka task
 stream — `TaskSearchIndexConsumer` upserts/deletes by id (no dual-write, like the embedding consumer)
 — so search is a rebuildable derived view. Indexing and querying are **best-effort**: if Elasticsearch
 is unavailable the app still runs and search returns empty rather than erroring. This is distinct from

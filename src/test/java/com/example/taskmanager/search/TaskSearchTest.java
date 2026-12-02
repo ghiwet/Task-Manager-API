@@ -2,6 +2,7 @@ package com.example.taskmanager.search;
 
 import com.example.taskmanager.AbstractIntegrationTest;
 import com.example.taskmanager.TestcontainersConfig;
+import com.example.taskmanager.tenant.TenantContext;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -31,7 +32,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Verifies full-text search: matches are found and highlighted, and results are scoped to the
- * caller's owner and tenant (a user never sees another owner's/tenant's tasks).
+ * caller's owner and tenant (a user never sees another owner's/tenant's tasks). The tenant comes only
+ * from {@link TenantContext} (threat #29), so service-level calls bind it first.
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -74,7 +76,7 @@ class TaskSearchTest extends AbstractIntegrationTest {
     @Test
     void searchMatchesAndHighlights_scopedToOwnerAndTenant() {
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
-            TaskSearchResponse resp = searchService.search("milk", null, "alice", "tenant-a", PageRequest.of(0, 10));
+            TaskSearchResponse resp = searchIn("tenant-a", "milk", null, "alice");
             // Only alice's matching task — not bob's "buy milk" (task 3), not the non-matching task 2.
             assertThat(resp.results()).extracting(TaskSearchResult::id).containsExactly(1L);
             assertThat(resp.total()).isEqualTo(1);
@@ -86,7 +88,7 @@ class TaskSearchTest extends AbstractIntegrationTest {
     @Test
     void emptyQueryReturnsAllOwnersTasks() {
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
-            TaskSearchResponse resp = searchService.search(null, null, "alice", "tenant-a", PageRequest.of(0, 10));
+            TaskSearchResponse resp = searchIn("tenant-a", null, null, "alice");
             assertThat(resp.results()).extracting(TaskSearchResult::id).containsExactlyInAnyOrder(1L, 2L);
         });
     }
@@ -110,7 +112,7 @@ class TaskSearchTest extends AbstractIntegrationTest {
         // it without executing injected markup — only the <em> match tags stay live.
         repository.save(doc("99", "eve", "tenant-x", "<img src=x onerror=alert(1)> report", "n/a"));
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
-            TaskSearchResponse resp = searchService.search("report", null, "eve", "tenant-x", PageRequest.of(0, 10));
+            TaskSearchResponse resp = searchIn("tenant-x", "report", null, "eve");
             assertThat(resp.results()).hasSize(1);
             String hl = resp.results().get(0).highlights().get(0);
             assertThat(hl).contains("<em>report</em>");
@@ -124,7 +126,7 @@ class TaskSearchTest extends AbstractIntegrationTest {
         repository.save(doc("50", "carol", "tenant-a", "buy milk urgently", "carol's task"));
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
             // owner=null → across all owners in tenant-a (alice's id 1 + carol's id 50)...
-            TaskSearchResponse resp = searchService.search("milk", null, null, "tenant-a", PageRequest.of(0, 10));
+            TaskSearchResponse resp = searchIn("tenant-a", "milk", null, null);
             assertThat(resp.results()).extracting(TaskSearchResult::id).contains(1L, 50L);
             // ...but still tenant-scoped: bob's tenant-b "buy milk" (id 3) is excluded.
             assertThat(resp.results()).extracting(TaskSearchResult::id).doesNotContain(3L);
@@ -141,15 +143,47 @@ class TaskSearchTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void searchWithNoTenantBoundFindsNothing() {
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                assertThat(searchIn("tenant-a", "milk", null, null).results()).isNotEmpty());
+        // No tenant bound → the unresolved sentinel, which no document carries: fail closed, not all tenants.
+        assertThat(searchIn(null, "milk", null, null).results()).isEmpty();
+        assertThat(searchIn(null, null, null, null).results()).isEmpty();
+    }
+
+    @Test
+    void adminSearchEndpointNeverCrossesTenants() {
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                mockMvc.perform(get("/api/v1/tasks/search/all").param("q", "milk")
+                                .with(jwt().jwt(j -> j.subject("root").claim("preferred_username", "root").claim("tenant_id", "tenant-b"))
+                                        .authorities(new SimpleGrantedAuthority("ROLE_USER"), new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.total").value(1))
+                        .andExpect(jsonPath("$.results[0].id").value(3)));
+    }
+
+    @Test
     void prefixMatchFindsTasksSharingAStem() {
         repository.saveAll(List.of(
                 doc("60", "dave", "tenant-c", "task1", "first"),
                 doc("61", "dave", "tenant-c", "task2", "second")));
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
             // "task" is a prefix of the tokens "task1"/"task2" — bool_prefix matches both.
-            TaskSearchResponse resp = searchService.search("task", null, "dave", "tenant-c", PageRequest.of(0, 10));
+            TaskSearchResponse resp = searchIn("tenant-c", "task", null, "dave");
             assertThat(resp.results()).extracting(TaskSearchResult::id).containsExactlyInAnyOrder(60L, 61L);
         });
+    }
+
+    // Awaitility polls on its own thread, so bind the tenant where the search actually runs.
+    private TaskSearchResponse searchIn(String tenant, String q, Boolean completed, String owner) {
+        if (tenant != null) {
+            TenantContext.setTenantId(tenant);
+        }
+        try {
+            return searchService.search(q, completed, owner, PageRequest.of(0, 10));
+        } finally {
+            TenantContext.clear();
+        }
     }
 
     private static TaskDocument doc(String id, String owner, String tenant, String title, String description) {

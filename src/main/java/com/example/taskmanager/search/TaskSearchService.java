@@ -8,6 +8,7 @@ import co.elastic.clients.elasticsearch._types.query_dsl.TermQuery;
 import co.elastic.clients.elasticsearch._types.query_dsl.TextQueryType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.example.taskmanager.tenant.TenantContext;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.elasticsearch.client.elc.NativeQuery;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
@@ -23,10 +24,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Full-text search over indexed tasks, always scoped to the caller's owner and tenant (Elasticsearch
- * has no row-level security, so isolation is enforced in the query). Matches are highlighted. Search
- * is best-effort: if Elasticsearch is unavailable or the index doesn't exist yet, it returns empty
- * rather than erroring.
+ * Full-text search over indexed tasks. Matches are highlighted. Search is best-effort: if
+ * Elasticsearch is unavailable or the index doesn't exist yet, it returns empty rather than erroring.
+ *
+ * <p>Elasticsearch has no row-level security, so tenant isolation lives here (threat #29). This class
+ * is the only code that queries the index ({@code SearchIsolationGuardTest} enforces that), callers
+ * can't pass a tenant, and every query goes through {@link #inCurrentTenant}, which filters on the
+ * tenant bound in {@link TenantContext}. With no tenant bound that is the unresolved sentinel, which
+ * matches no document, so a missing tenant fails closed instead of searching every tenant.
  */
 @Service
 public class TaskSearchService {
@@ -39,15 +44,12 @@ public class TaskSearchService {
         this.operations = operations;
     }
 
-    public TaskSearchResponse search(String query, Boolean completed, String owner, String tenantId, Pageable pageable) {
+    /** Searches the current tenant's tasks; a null owner (admin search) spans every owner in it. */
+    public TaskSearchResponse search(String query, Boolean completed, String owner, Pageable pageable) {
         // Exact-match filters use the .keyword sub-field; full-text uses the analyzed text fields.
         List<Query> filters = new ArrayList<>();
-        // Skip the owner filter when owner is null (admin all-tenant search); the tenant filter still scopes it.
         if (owner != null && !owner.isBlank()) {
             filters.add(TermQuery.of(t -> t.field("owner.keyword").value(owner))._toQuery());
-        }
-        if (tenantId != null && !tenantId.isBlank()) {
-            filters.add(TermQuery.of(t -> t.field("tenantId.keyword").value(tenantId))._toQuery());
         }
         if (completed != null) {
             filters.add(TermQuery.of(t -> t.field("completed").value(completed))._toQuery());
@@ -64,7 +66,7 @@ public class TaskSearchService {
         HighlightParameters params = HighlightParameters.builder().withEncoder("html").build();
         Highlight highlight = new Highlight(params, List.of(new HighlightField("title"), new HighlightField("description")));
         NativeQuery nativeQuery = NativeQuery.builder()
-                .withQuery(boolQuery)
+                .withQuery(inCurrentTenant(boolQuery))
                 .withPageable(pageable)
                 .withHighlightQuery(new HighlightQuery(highlight, TaskDocument.class))
                 .build();
@@ -77,6 +79,12 @@ public class TaskSearchService {
             log.warn("Search unavailable ({}); returning empty results", ex.getMessage());
             return new TaskSearchResponse(List.of(), 0);
         }
+    }
+
+    private static Query inCurrentTenant(Query query) {
+        String tenantId = TenantContext.getTenantId();
+        Query tenantFilter = TermQuery.of(t -> t.field("tenantId.keyword").value(tenantId))._toQuery();
+        return BoolQuery.of(b -> b.must(query).filter(tenantFilter))._toQuery();
     }
 
     private TaskSearchResult toResult(SearchHit<TaskDocument> hit) {
