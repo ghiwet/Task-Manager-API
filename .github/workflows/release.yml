@@ -46,11 +46,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Image references must be lowercase; github.repository is "ghiwet/Task-Manager-API".
+      - name: Lowercase image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
       - name: Derive image tags from the git tag
         id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ steps.image.outputs.name }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -71,7 +76,7 @@ jobs:
 
       # Keyless cosign signing (threat #48). Signs by digest, not tag -- tags are mutable.
       - name: Sign image with cosign
-        run: cosign sign --yes "ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}"
+        run: cosign sign --yes "${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
@@ -79,4 +84,4 @@ jobs:
           generate_release_notes: true
           files: target/*.jar
           body: |
-            Container image: `ghcr.io/${{ github.repository }}:${{ github.ref_name }}`
+            Container image: `${{ steps.image.outputs.name }}:${{ steps.meta.outputs.version }}`
