@@ -2,8 +2,8 @@ package com.example.taskmanager.tenant;
 
 /**
  * Holds the tenant for the current request thread. Populated by {@link TenantFilter}
- * from the JWT and consumed by {@link CurrentTenantResolver} to drive the per-connection
- * PostgreSQL session variable used by row-level security.
+ * from the JWT and bound by {@link TenantTransactionManager} to each transaction's
+ * {@code app.current_tenant}, the setting row-level security filters on.
  */
 public final class TenantContext {
 

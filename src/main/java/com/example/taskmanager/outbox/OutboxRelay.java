@@ -4,15 +4,12 @@ import com.example.taskmanager.event.TaskEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.scheduling.annotation.Scheduled;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -22,9 +19,10 @@ import java.util.concurrent.TimeUnit;
  * after Kafka acknowledges. A failed send leaves the row unpublished for the next poll, so an event
  * is never lost — at worst redelivered (consumers are idempotent). A second job prunes old rows.
  *
- * <p>The outbox is RLS-protected (V14, threat #21): rows of every tenant are visible only in relay
- * mode, which each job switches on with {@code SET LOCAL} at the start of its own transaction, so it
- * never outlives the job or reaches other code on the pooled connection.
+ * <p>The outbox is RLS-protected (V14, threat #21): app_rls may only insert rows for its own tenant
+ * and can't read or change any. The relay works through owner-run functions that claim pending rows,
+ * mark one published, and prune on a fixed retention, so no code path can read published history or
+ * rewrite arbitrary rows.
  */
 @Component
 public class OutboxRelay {
@@ -36,12 +34,10 @@ public class OutboxRelay {
     private final KafkaTemplate<String, TaskEvent> kafkaTemplate;
     private final JsonMapper jsonMapper;
     private final MeterRegistry meterRegistry;
-    private final JdbcTemplate jdbcTemplate;
 
     public OutboxRelay(OutboxRepository outboxRepository, KafkaTemplate<String, TaskEvent> kafkaTemplate,
-                       JsonMapper jsonMapper, MeterRegistry meterRegistry, JdbcTemplate jdbcTemplate) {
+                       JsonMapper jsonMapper, MeterRegistry meterRegistry) {
         this.outboxRepository = outboxRepository;
-        this.jdbcTemplate = jdbcTemplate;
         this.kafkaTemplate = kafkaTemplate;
         this.jsonMapper = jsonMapper;
         this.meterRegistry = meterRegistry;
@@ -50,14 +46,12 @@ public class OutboxRelay {
     @Scheduled(fixedDelayString = "${outbox.relay.poll-interval-ms:2000}")
     @Transactional
     public void relay() {
-        enterRelayMode();
-        List<OutboxEvent> batch = outboxRepository.lockUnpublishedBatch(BATCH_SIZE);
+        List<OutboxEvent> batch = outboxRepository.claimUnpublishedBatch(BATCH_SIZE);
         for (OutboxEvent row : batch) {
             try {
                 TaskEvent event = jsonMapper.readValue(row.getPayload(), TaskEvent.class);
                 kafkaTemplate.send(row.getTopic(), row.getAggregateId(), event).get(5, TimeUnit.SECONDS);
-                row.setPublishedAt(Instant.now());
-                outboxRepository.save(row);
+                outboxRepository.markPublished(row.getId());
                 meterRegistry.counter("outbox.published.total", "type", row.getEventType()).increment();
             } catch (Exception ex) {
                 // Likely the broker is unreachable — stop this batch so we don't hold the row locks
@@ -72,16 +66,9 @@ public class OutboxRelay {
     @Scheduled(fixedDelayString = "${outbox.cleanup.interval-ms:3600000}")
     @Transactional
     public void cleanupPublished() {
-        enterRelayMode();
-        Instant cutoff = Instant.now().minus(72, ChronoUnit.HOURS);
-        int deleted = outboxRepository.deletePublishedBefore(cutoff);
+        int deleted = outboxRepository.prunePublished();
         if (deleted > 0) {
-            log.info("Pruned {} published outbox rows older than {}", deleted, cutoff);
+            log.info("Pruned {} published outbox rows past retention", deleted);
         }
-    }
-
-    // Transaction-scoped: shares the JPA transaction's connection and resets at commit/rollback.
-    private void enterRelayMode() {
-        jdbcTemplate.queryForObject("SELECT set_config('app.outbox_relay', 'on', true)", String.class);
     }
 }

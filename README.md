@@ -467,8 +467,9 @@ an unreadable entry is just a logged miss.
 caller's owner and tenant** (Elasticsearch has no row-level security, so isolation is enforced in the
 query, mirroring the AI retriever). The tenant filter can't be skipped: `TaskSearchService` is the only
 code that queries the index, takes the tenant from the request context rather than its callers, and
-wraps every query in it — no tenant means no results, not every tenant's. `TenantScopeGuardTest` fails
-the build if another class queries Elasticsearch or a cache entry isn't keyed by tenant (threat #29). The index is kept in sync **event-driven** off the Kafka task
+adds it to every query's filters — no tenant means no results, not every tenant's. `TenantScopeGuardTest`
+fails the build if any other class touches an Elasticsearch API, a search method takes a tenant, or a
+cache entry isn't keyed by tenant (threat #29). The index is kept in sync **event-driven** off the Kafka task
 stream — `TaskSearchIndexConsumer` upserts/deletes by id (no dual-write, like the embedding consumer)
 — so search is a rebuildable derived view. Indexing and querying are **best-effort**: if Elasticsearch
 is unavailable the app still runs and search returns empty rather than erroring. This is distinct from
@@ -542,10 +543,11 @@ row-level security** — at the database layer, not just in application code. Ev
 ```
 JWT  tenant_id claim
   → TenantFilter            (reads the claim, binds it to a request-scoped TenantContext)
-  → CurrentTenantResolver   (Hibernate asks "which tenant?" per unit of work)
-  → TenantConnectionProvider(runs set_config('app.current_tenant', …) on the pooled connection,
-                             and resets it on release so nothing leaks across requests; the pool's
-                             DataSource also clears it on every borrow, as a second line, threat #25)
+  → TenantTransactionManager(at the start of every transaction runs
+                             set_config('app.current_tenant', …, true), transaction-scoped, so
+                             PostgreSQL drops it at commit/rollback and a pooled connection never
+                             carries a tenant into the next request, threat #25; repositories
+                             default to read-only transactions so no query runs without one)
   → RLS policy              (USING / WITH CHECK: tenant_id = current_setting('app.current_tenant'))
 ```
 
@@ -703,8 +705,10 @@ OutboxRelay  (@Scheduled)  claim unpublished rows (FOR UPDATE SKIP LOCKED) → s
 - **Safe concurrent relaying** — `FOR UPDATE SKIP LOCKED` lets multiple instances relay without double-publishing.
 - **Tenant-isolated** — outbox rows carry the task's `tenant_id` and the table has RLS (`V14`, threat #21):
   request code can only insert events for its own tenant and can't read any, since payloads hold task
-  titles and descriptions. Only the relay's jobs see every tenant's rows, by switching on a
-  transaction-scoped relay mode (`SET LOCAL app.outbox_relay = 'on'`).
+  titles and descriptions (`app_rls` has no SELECT/UPDATE/DELETE grant on it at all). The relay works
+  only through owner-run `SECURITY DEFINER` functions that claim pending rows, mark one published, and
+  prune on a fixed 72h retention, so no code path can read published history or rewrite arbitrary rows.
+  Rows can't carry the `__unresolved__` sentinel tenant.
 - **At-least-once** — a crash between send and mark-published may redeliver; consumers are idempotent
   (embedding upsert/delete by deterministic id), so that's safe.
 - Published rows are pruned by a scheduled cleanup; `outbox_published_total` / `outbox_publish_failed_total`
@@ -763,7 +767,7 @@ GET    /api/v1/users/me          — current user info (secured)
 
 GET    /api/v1/users             — list users (ROLE_ADMIN)
 
-PUT    /api/v1/users/{username}  — update password (own: needs currentPassword, threat #12; any as ROLE_ADMIN)
+PUT    /api/v1/users/{username}  — update password (own: needs currentPassword, locked for 15 min after 5 misses → 429, misses audited, threat #12; any as ROLE_ADMIN)
 
 DELETE /api/v1/users/{username}  — delete user (ROLE_ADMIN)
 ```

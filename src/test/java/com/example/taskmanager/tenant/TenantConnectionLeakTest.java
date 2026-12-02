@@ -10,6 +10,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -18,16 +19,13 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 
-import javax.sql.DataSource;
-import java.sql.Connection;
-import java.sql.Statement;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Threat #25: the tenant is a session variable on a pooled connection, so it must never survive into
- * the next borrower, whatever happened in the previous unit of work. The pool has one connection, so
+ * Threat #25: connections are pooled, so the tenant must never survive into the next borrower,
+ * whatever happened in the previous unit of work. {@link TenantTransactionManager} binds it
+ * transaction-scoped, so PostgreSQL drops it at commit or rollback. The pool has one connection, so
  * every borrow gets the connection the previous step used. Runs as app_rls so RLS applies.
  */
 @SpringBootTest
@@ -69,9 +67,6 @@ class TenantConnectionLeakTest extends AbstractIntegrationTest {
 
     @Autowired
     private TransactionTemplate transactionTemplate;
-
-    @Autowired
-    private DataSource dataSource;
 
     @AfterEach
     void clearContext() {
@@ -116,15 +111,26 @@ class TenantConnectionLeakTest extends AbstractIntegrationTest {
         assertThat(tenantOnNextBorrow()).isEmpty();
     }
 
-    // A connection handed back with a tenant still set (a skipped or undone clear) is reset on borrow.
     @Test
-    void connectionReturnedWithATenantIsResetOnTheNextBorrow() throws Exception {
-        try (Connection connection = dataSource.getConnection();
-             Statement statement = connection.createStatement()) {
-            statement.execute("SELECT set_config('app.current_tenant', '" + TENANT + "', false)");
-        }
+    void tenantIsBoundOnlyInsideTheTransaction() {
+        TenantContext.setTenantId(TENANT);
+        String inside = transactionTemplate.execute(status -> tenantOnNextBorrow());
+        String outside = tenantOnNextBorrow();
+        TenantContext.clear();
 
-        assertThat(tenantOnNextBorrow()).isEmpty();
+        assertThat(inside).isEqualTo(TENANT);
+        assertThat(outside).as("never set on the connection's session").isEmpty();
+    }
+
+    @Test
+    void declaredRepositoryQueriesRunInATenantBoundTransaction() {
+        TenantContext.setTenantId(TENANT);
+        taskService.createTask(new TaskCreateDto("found by a declared query", "d", false), "finder");
+
+        assertThat(taskRepository.findByOwner("finder", PageRequest.of(0, 10)).getContent())
+                .extracting(Task::getTitle).containsExactly("found by a declared query");
+        TenantContext.setTenantId("other-tenant");
+        assertThat(taskRepository.findByOwner("finder", PageRequest.of(0, 10)).getContent()).isEmpty();
     }
 
     @Test

@@ -28,9 +28,9 @@ import java.util.List;
  * Elasticsearch is unavailable or the index doesn't exist yet, it returns empty rather than erroring.
  *
  * <p>Elasticsearch has no row-level security, so tenant isolation lives here (threat #29). This class
- * is the only code that queries the index ({@code SearchIsolationGuardTest} enforces that), callers
- * can't pass a tenant, and every query goes through {@link #inCurrentTenant}, which filters on the
- * tenant bound in {@link TenantContext}. With no tenant bound that is the unresolved sentinel, which
+ * is the only code that queries the index ({@code TenantScopeGuardTest} enforces that), callers
+ * can't pass a tenant, and every query's filters start from {@link #currentTenantFilter}, the tenant
+ * bound in {@link TenantContext}. With no tenant bound that is the unresolved sentinel, which
  * matches no document, so a missing tenant fails closed instead of searching every tenant.
  */
 @Service
@@ -47,7 +47,7 @@ public class TaskSearchService {
     /** Searches the current tenant's tasks; a null owner (admin search) spans every owner in it. */
     public TaskSearchResponse search(String query, Boolean completed, String owner, Pageable pageable) {
         // Exact-match filters use the .keyword sub-field; full-text uses the analyzed text fields.
-        List<Query> filters = new ArrayList<>();
+        List<Query> filters = new ArrayList<>(List.of(currentTenantFilter()));
         if (owner != null && !owner.isBlank()) {
             filters.add(TermQuery.of(t -> t.field("owner.keyword").value(owner))._toQuery());
         }
@@ -66,7 +66,7 @@ public class TaskSearchService {
         HighlightParameters params = HighlightParameters.builder().withEncoder("html").build();
         Highlight highlight = new Highlight(params, List.of(new HighlightField("title"), new HighlightField("description")));
         NativeQuery nativeQuery = NativeQuery.builder()
-                .withQuery(inCurrentTenant(boolQuery))
+                .withQuery(boolQuery)
                 .withPageable(pageable)
                 .withHighlightQuery(new HighlightQuery(highlight, TaskDocument.class))
                 .build();
@@ -81,10 +81,9 @@ public class TaskSearchService {
         }
     }
 
-    private static Query inCurrentTenant(Query query) {
+    private static Query currentTenantFilter() {
         String tenantId = TenantContext.getTenantId();
-        Query tenantFilter = TermQuery.of(t -> t.field("tenantId.keyword").value(tenantId))._toQuery();
-        return BoolQuery.of(b -> b.must(query).filter(tenantFilter))._toQuery();
+        return TermQuery.of(t -> t.field("tenantId.keyword").value(tenantId))._toQuery();
     }
 
     private TaskSearchResult toResult(SearchHit<TaskDocument> hit) {

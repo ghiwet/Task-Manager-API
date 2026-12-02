@@ -64,6 +64,19 @@ public class GlobalExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, ex.getMessage());
     }
 
+    @ExceptionHandler(PasswordChangeLockedException.class)
+    public ProblemDetail handlePasswordChangeLocked(PasswordChangeLockedException ex) {
+        meterRegistry.counter("http.errors.total", "type", "PasswordChangeLockedException", "status", "429").increment();
+        return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
+    }
+
+    @ExceptionHandler(PasswordChangeUnavailableException.class)
+    public ProblemDetail handlePasswordChangeUnavailable(PasswordChangeUnavailableException ex) {
+        log.warn("Password change refused: attempt limiter unavailable ({})", ex.getCause().getMessage());
+        meterRegistry.counter("http.errors.total", "type", "PasswordChangeUnavailableException", "status", "503").increment();
+        return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+    }
+
     // @PreAuthorize denials throw inside the method, so the catch-all would make them 500s, not 403s.
     @ExceptionHandler(AccessDeniedException.class)
     public ProblemDetail handleAccessDenied(AccessDeniedException ex) {

@@ -1,24 +1,23 @@
 package com.example.taskmanager.tenant;
 
-import org.hibernate.cfg.MultiTenancySettings;
-import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.transaction.autoconfigure.TransactionManagerCustomizers;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.orm.jpa.JpaTransactionManager;
 
 /**
- * Wires the tenant resolver and connection provider into Hibernate so every session is bound
- * to the resolved tenant via the {@code app.current_tenant} PostgreSQL session variable. Spring
- * Boot does not auto-detect these beans, so they are registered explicitly here.
+ * Replaces Boot's JPA transaction manager with {@link TenantTransactionManager}, which binds the
+ * tenant for RLS at the start of each transaction. Boot's own is conditional on no other being
+ * defined, so this one wins; Boot's customizers are still applied.
  */
 @Configuration
 public class MultiTenancyConfig {
 
     @Bean
-    HibernatePropertiesCustomizer multiTenancyCustomizer(TenantConnectionProvider connectionProvider,
-                                                         CurrentTenantResolver tenantResolver) {
-        return properties -> {
-            properties.put(MultiTenancySettings.MULTI_TENANT_CONNECTION_PROVIDER, connectionProvider);
-            properties.put(MultiTenancySettings.MULTI_TENANT_IDENTIFIER_RESOLVER, tenantResolver);
-        };
+    JpaTransactionManager transactionManager(ObjectProvider<TransactionManagerCustomizers> customizers) {
+        TenantTransactionManager transactionManager = new TenantTransactionManager();
+        customizers.ifAvailable(c -> c.customize(transactionManager));
+        return transactionManager;
     }
 }

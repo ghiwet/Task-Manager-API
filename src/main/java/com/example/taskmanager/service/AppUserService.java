@@ -8,6 +8,7 @@ import com.example.taskmanager.exception.AppUserNotFoundException;
 import com.example.taskmanager.exception.CurrentPasswordMismatchException;
 import com.example.taskmanager.model.AppUser;
 import com.example.taskmanager.repository.AppUserRepository;
+import com.example.taskmanager.security.PasswordChangeAttemptLimiter;
 import com.example.taskmanager.tenant.TenantContext;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
@@ -33,10 +34,14 @@ public class AppUserService implements UserDetailsService {
 
     private final AuditService auditService;
 
-    public AppUserService(AppUserRepository userRepository, PasswordEncoder passwordEncoder, AuditService auditService) {
+    private final PasswordChangeAttemptLimiter attemptLimiter;
+
+    public AppUserService(AppUserRepository userRepository, PasswordEncoder passwordEncoder, AuditService auditService,
+                          PasswordChangeAttemptLimiter attemptLimiter) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.auditService = auditService;
+        this.attemptLimiter = attemptLimiter;
     }
 
     // Load user for authentication
@@ -110,10 +115,17 @@ public class AppUserService implements UserDetailsService {
         // Only the password is updatable; roles are never bound from the body, so a user
         // can't grant themselves ROLE_ADMIN.
         if (updates.password() != null) {
-            // A stolen token alone must not be enough to take the account over (threat #12).
-            if (actingUser.equals(username) && (updates.currentPassword() == null
-                    || !passwordEncoder.matches(updates.currentPassword(), existingUser.getPassword()))) {
-                throw new CurrentPasswordMismatchException();
+            // A stolen token alone must not be enough to take the account over (threat #12),
+            // nor to guess the current password: misses are counted, locked out and audited.
+            if (actingUser.equals(username)) {
+                attemptLimiter.checkNotLocked(username);
+                if (updates.currentPassword() == null
+                        || !passwordEncoder.matches(updates.currentPassword(), existingUser.getPassword())) {
+                    attemptLimiter.recordFailure(username);
+                    auditService.recordIndependently(AuditAction.PASSWORD_CHANGE_REJECTED, "user", username);
+                    throw new CurrentPasswordMismatchException();
+                }
+                attemptLimiter.reset(username);
             }
             existingUser.setPassword(passwordEncoder.encode(updates.password()));
             // Audit only the cross-user case: an admin resetting someone else's password.

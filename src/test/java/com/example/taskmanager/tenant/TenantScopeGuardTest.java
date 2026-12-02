@@ -15,24 +15,42 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Threat #29: Elasticsearch and the Redis task cache have no row-level security, so tenant isolation
- * there exists only in our code. This test keeps that code in one place each, so a new search
- * endpoint or cache can't quietly skip the tenant: only {@code TaskSearchService} queries the index
- * (and it always applies the tenant), the search repository is used only by the indexer and declares
- * no finders, and every cache entry is keyed through {@code TaskService.cacheKey} (tenant first).
- * Scans main sources, so it needs no containers.
+ * Keeps tenant isolation in the few places that enforce it, so new code can't quietly skip it. Scans
+ * main sources, so it needs no containers.
+ *
+ * <ul>
+ *   <li>Threat #29: Elasticsearch and the Redis task cache have no row-level security. Only
+ *       {@code TaskSearchService} may touch an Elasticsearch API (any package, imported or fully
+ *       qualified, so reactive and low-level clients count too), and its filters always start from the
+ *       current tenant. The search repository has no finders, and every cache entry is keyed through
+ *       {@code TaskService.cacheKey} (tenant first).</li>
+ *   <li>Threat #25: the tenant is only ever transaction-scoped ({@code TenantTransactionManager}), so
+ *       nothing may set it on a pooled connection's session, where it could outlive the transaction.</li>
+ * </ul>
  */
 class TenantScopeGuardTest {
 
     private static final Path MAIN = Path.of("src/main/java");
-    private static final Pattern ES_QUERY_API = Pattern.compile(
-            "\\b(ElasticsearchOperations|SearchOperations|ElasticsearchTemplate|ElasticsearchClient|NativeQuery|CriteriaQuery|StringQuery)\\b");
+    // Any Elasticsearch client or Spring Data Elasticsearch API, except the mapping annotations.
+    private static final Pattern ES_API = Pattern.compile(
+            "\\b(co\\.elastic\\.clients|org\\.elasticsearch|org\\.springframework\\.data\\.elasticsearch\\.(?!annotations\\.))");
+    private static final Pattern PUBLIC_METHOD_PARAMS = Pattern.compile("public\\s+[\\w<>\\[\\], ]+\\s+\\w+\\s*\\(([^)]*)\\)");
     private static final Pattern CACHE_ANNOTATION = Pattern.compile("@Cache(able|Put)\\s*\\(([^)]*)\\)");
+    private static final Pattern SESSION_SCOPED_TENANT = Pattern.compile(
+            "(?is)set_config\\(\\s*'app\\.current_tenant'\\s*,[^;]*?,\\s*false\\s*\\)|\\bSET\\s+(SESSION\\s+)?app\\.current_tenant");
 
     private static Map<String, String> sources() throws IOException {
         try (Stream<Path> files = Files.walk(MAIN)) {
             return files.filter(f -> f.toString().endsWith(".java"))
                     .collect(Collectors.toMap(f -> MAIN.relativize(f).toString(), TenantScopeGuardTest::read));
+        }
+    }
+
+    private static String read(Path file) {
+        try {
+            return Files.readString(file);
+        } catch (IOException ex) {
+            throw new IllegalStateException(ex);
         }
     }
 
@@ -45,28 +63,29 @@ class TenantScopeGuardTest {
                 .map(Map.Entry::getValue).findFirst().orElseThrow();
     }
 
-    private static String read(Path file) {
-        try {
-            return Files.readString(file);
-        } catch (IOException ex) {
-            throw new IllegalStateException(ex);
-        }
+    private static List<String> filesMatching(Map<String, String> sources, Pattern pattern) {
+        return sources.entrySet().stream().filter(e -> pattern.matcher(e.getValue()).find())
+                .map(e -> fileName(e.getKey())).sorted().toList();
     }
 
     @Test
-    void onlyTheSearchServiceQueriesElasticsearch() throws IOException {
-        List<String> users = sources().entrySet().stream()
-                .filter(e -> ES_QUERY_API.matcher(e.getValue()).find())
-                .map(e -> fileName(e.getKey())).toList();
-        assertThat(users).as("classes using an Elasticsearch query API").containsExactly("TaskSearchService.java");
+    void onlyTheSearchServiceAndItsRepositoryTouchElasticsearch() throws IOException {
+        assertThat(filesMatching(sources(), ES_API))
+                .as("classes using an Elasticsearch API")
+                .containsExactly("TaskSearchRepository.java", "TaskSearchService.java");
     }
 
     @Test
     void searchServiceAlwaysAppliesTheCurrentTenant() throws IOException {
         String service = source(sources(), "TaskSearchService.java");
-        assertThat(service).contains(".withQuery(inCurrentTenant(").contains("TenantContext.getTenantId()");
+        assertThat(service).contains("new ArrayList<>(List.of(currentTenantFilter()))")
+                .contains("TenantContext.getTenantId()");
+        assertThat(service.split("NativeQuery\\.builder\\(", -1)).as("one query builder").hasSize(2);
         assertThat(service.split("\\.withQuery\\(", -1)).as("one query entry point").hasSize(2);
-        assertThat(service).as("callers must not supply the tenant").doesNotContain("String tenantId,");
+        Matcher m = PUBLIC_METHOD_PARAMS.matcher(service);
+        while (m.find()) {
+            assertThat(m.group(1)).as("callers must not supply the tenant: %s", m.group()).doesNotContainIgnoringCase("tenant");
+        }
     }
 
     @Test
@@ -78,7 +97,7 @@ class TenantScopeGuardTest {
                 .map(e -> fileName(e.getKey())).toList();
         assertThat(users).containsExactly("TaskSearchIndexService.java");
         assertThat(source(sources, "TaskSearchRepository.java"))
-                .as("derived finders would be unscoped queries")
+                .as("derived finders or @Query methods would be unscoped queries")
                 .containsPattern("ElasticsearchRepository<TaskDocument, String>\\s*\\{\\s*}");
     }
 
@@ -97,5 +116,13 @@ class TenantScopeGuardTest {
         assertThat(annotations).as("the guard must see the task cache").isPositive();
         assertThat(source(sources, "TaskService.java"))
                 .containsPattern("cacheKey\\(String owner, Long id\\) \\{\\s*return TenantContext\\.getTenantId\\(\\) \\+");
+    }
+
+    @Test
+    void nothingSetsTheTenantOnAConnectionSession() throws IOException {
+        Map<String, String> sources = sources();
+        assertThat(filesMatching(sources, SESSION_SCOPED_TENANT)).as("session-scoped tenant settings").isEmpty();
+        assertThat(source(sources, "TenantTransactionManager.java"))
+                .contains("set_config('app.current_tenant', ?, true)");
     }
 }

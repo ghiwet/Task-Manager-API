@@ -4,6 +4,7 @@ import com.example.taskmanager.tenant.TenantContext;
 import io.micrometer.tracing.Tracer;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 // Append-only audit trail for admin destructive actions (threat #2). record() runs inside the
@@ -33,6 +34,12 @@ public class AuditService {
         entry.setTargetId(targetId);
         entry.setTraceId(currentTraceId());
         auditLogRepository.save(entry);
+    }
+
+    // For rejected attempts: the caller's transaction rolls back, so the entry commits on its own.
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordIndependently(AuditAction action, String targetType, String targetId) {
+        record(action, targetType, targetId);
     }
 
     private String currentTraceId() {
