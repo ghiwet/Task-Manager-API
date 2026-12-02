@@ -36,7 +36,8 @@ public class AuditService {
         auditLogRepository.save(entry);
     }
 
-    // For rejected attempts: the caller's transaction rolls back, so the entry commits on its own.
+    // For rejected attempts, whose own transaction rolled back: always commits on its own, whatever
+    // transaction the caller is in.
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordIndependently(AuditAction action, String targetType, String targetId) {
         record(action, targetType, targetId);

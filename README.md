@@ -657,8 +657,8 @@ question
   → { answer, retrievedTaskIds }
 ```
 
-- **Personal scoping** — retrieval is bounded by **tenant** (RLS, the same `SET LOCAL app.current_tenant`
-  boundary as the rest of the app) *and* **owner** (a metadata filter), so the assistant only ever sees
+- **Personal scoping** — retrieval is bounded by **tenant** (RLS, the same transaction-scoped
+  `app.current_tenant` boundary as the rest of the app) *and* **owner** (a metadata filter), so the assistant only ever sees
   what you can see through the task API. A colleague's tasks in the same tenant are never retrieved.
 - **Event-driven indexing** — task embeddings are kept in sync off the Kafka task event stream (a
   dedicated consumer group upserts on create/update, removes on delete); no embedding API is used.
@@ -703,12 +703,12 @@ OutboxRelay  (@Scheduled)  claim unpublished rows (FOR UPDATE SKIP LOCKED) → s
   unpublished and the relay retries on the next poll (verified by stopping Kafka, creating a task, and
   watching it publish on recovery).
 - **Safe concurrent relaying** — `FOR UPDATE SKIP LOCKED` lets multiple instances relay without double-publishing.
-- **Tenant-isolated** — outbox rows carry the task's `tenant_id` and the table has RLS (`V14`, threat #21):
+- **Tenant-isolated** — outbox rows carry the task's `tenant_id` and the table has RLS (`V14`, relay functions `V15`, threat #21):
   request code can only insert events for its own tenant and can't read any, since payloads hold task
   titles and descriptions (`app_rls` has no SELECT/UPDATE/DELETE grant on it at all). The relay works
   only through owner-run `SECURITY DEFINER` functions that claim pending rows, mark one published, and
   prune on a fixed 72h retention, so no code path can read published history or rewrite arbitrary rows.
-  Rows can't carry the `__unresolved__` sentinel tenant.
+  New rows can't carry the `__unresolved__` sentinel tenant.
 - **At-least-once** — a crash between send and mark-published may redeliver; consumers are idempotent
   (embedding upsert/delete by deterministic id), so that's safe.
 - Published rows are pruned by a scheduled cleanup; `outbox_published_total` / `outbox_publish_failed_total`
@@ -767,7 +767,7 @@ GET    /api/v1/users/me          — current user info (secured)
 
 GET    /api/v1/users             — list users (ROLE_ADMIN)
 
-PUT    /api/v1/users/{username}  — update password (own: needs currentPassword, locked for 15 min after 5 misses → 429, misses audited, threat #12; any as ROLE_ADMIN)
+PUT    /api/v1/users/{username}  — update password (own: needs currentPassword, max 5 attempts per 15 min → 429, misses audited, threat #12; any as ROLE_ADMIN)
 
 DELETE /api/v1/users/{username}  — delete user (ROLE_ADMIN)
 ```

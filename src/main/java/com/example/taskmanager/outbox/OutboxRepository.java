@@ -14,7 +14,7 @@ public interface OutboxRepository extends JpaRepository<OutboxEvent, UUID> {
 
     /**
      * Claims a batch of unpublished rows (oldest first) through the owner-run {@code outbox_claim_batch}
-     * (V14): app_rls can't read the outbox directly. FOR UPDATE SKIP LOCKED inside it lets several
+     * (V15): app_rls can't read the outbox directly. FOR UPDATE SKIP LOCKED inside it lets several
      * instances relay concurrently without publishing a row twice. Must be called within a transaction.
      */
     @Transactional

@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
  * after Kafka acknowledges. A failed send leaves the row unpublished for the next poll, so an event
  * is never lost — at worst redelivered (consumers are idempotent). A second job prunes old rows.
  *
- * <p>The outbox is RLS-protected (V14, threat #21): app_rls may only insert rows for its own tenant
+ * <p>The outbox is RLS-protected (V14/V15, threat #21): app_rls may only insert rows for its own tenant
  * and can't read or change any. The relay works through owner-run functions that claim pending rows,
  * mark one published, and prune on a fixed retention, so no code path can read published history or
  * rewrite arbitrary rows.

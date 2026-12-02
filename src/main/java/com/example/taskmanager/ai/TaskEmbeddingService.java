@@ -1,6 +1,7 @@
 package com.example.taskmanager.ai;
 
 import com.example.taskmanager.event.TaskEvent;
+import com.example.taskmanager.tenant.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
@@ -8,7 +9,7 @@ import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -16,10 +17,10 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Keeps the pgvector store in sync with task content. Each operation runs in a transaction that
- * first pins the tenant via {@code SET LOCAL app.current_tenant}, so the RLS-protected vector_store
- * sees the right tenant for both the insert's tenant_id default and the policy check. SET LOCAL is
- * transaction-scoped and resets on commit, so nothing leaks to the next pooled connection user.
+ * Keeps the pgvector store in sync with task content. Each operation runs in a transaction started
+ * as the event's tenant ({@link TenantContext#runAs}), so {@code TenantTransactionManager} binds it
+ * and the RLS-protected vector_store sees the right tenant for both the insert's tenant_id default
+ * and the policy check. The binding is transaction-scoped, so nothing leaks to the next borrower.
  *
  * <p>The {@link VectorStore} is optional (absent when AI autoconfig is disabled, e.g. in tests),
  * in which case these operations are no-ops.
@@ -31,22 +32,27 @@ public class TaskEmbeddingService {
 
     private final ObjectProvider<VectorStore> vectorStoreProvider;
     private final JdbcTemplate jdbcTemplate;
+    private final TransactionTemplate transactionTemplate;
 
-    public TaskEmbeddingService(ObjectProvider<VectorStore> vectorStoreProvider, JdbcTemplate jdbcTemplate) {
+    public TaskEmbeddingService(ObjectProvider<VectorStore> vectorStoreProvider, JdbcTemplate jdbcTemplate,
+                                TransactionTemplate transactionTemplate) {
         this.vectorStoreProvider = vectorStoreProvider;
         this.jdbcTemplate = jdbcTemplate;
+        this.transactionTemplate = transactionTemplate;
     }
 
-    @Transactional
     public void upsert(TaskEvent event) {
         VectorStore vectorStore = vectorStoreProvider.getIfAvailable();
         if (vectorStore == null) {
             return;
         }
-        bindTenant(event.getTenantId());
-        // Reload from Postgres on the same tenant-bound connection rather than trusting the event
+        inEventTenant(event, () -> upsertInTransaction(vectorStore, event));
+    }
+
+    private void upsertInTransaction(VectorStore vectorStore, TaskEvent event) {
+        // Reload from Postgres in the same tenant-bound transaction rather than trusting the event
         // payload: a forged Kafka event can't plant arbitrary content since RLS only returns the
-        // row if it actually belongs to the tenant we just bound.
+        // row if it actually belongs to the event's tenant.
         TaskRow row = loadTask(event.getTaskId());
         if (row == null) {
             log.warn("Task {} not found for tenant {}; skipping embedding upsert", event.getTaskId(), event.getTenantId());
@@ -62,18 +68,19 @@ public class TaskEmbeddingService {
         vectorStore.add(List.of(document));
     }
 
-    @Transactional
     public void delete(TaskEvent event) {
         VectorStore vectorStore = vectorStoreProvider.getIfAvailable();
         if (vectorStore == null) {
             return;
         }
-        bindTenant(event.getTenantId());
-        vectorStore.delete(List.of(documentId(event.getTaskId())));
+        inEventTenant(event, () -> vectorStore.delete(List.of(documentId(event.getTaskId()))));
     }
 
-    private void bindTenant(String tenantId) {
-        jdbcTemplate.queryForObject("SELECT set_config('app.current_tenant', ?, true)", String.class, tenantId);
+    private void inEventTenant(TaskEvent event, Runnable work) {
+        TenantContext.runAs(event.getTenantId(), () -> {
+            transactionTemplate.executeWithoutResult(status -> work.run());
+            return null;
+        });
     }
 
     private TaskRow loadTask(Long taskId) {

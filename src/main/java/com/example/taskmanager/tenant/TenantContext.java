@@ -1,5 +1,9 @@
 package com.example.taskmanager.tenant;
 
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.util.function.Supplier;
+
 /**
  * Holds the tenant for the current request thread. Populated by {@link TenantFilter}
  * from the JWT and bound by {@link TenantTransactionManager} to each transaction's
@@ -29,5 +33,27 @@ public final class TenantContext {
 
     public static void clear() {
         CURRENT_TENANT.remove();
+    }
+
+    /**
+     * Runs {@code work} as {@code tenantId} (e.g. an event's tenant), then restores the previous
+     * tenant. The database tenant is bound when a transaction begins, so this must start outside one:
+     * inside an active transaction the work would join it and still run as the outer tenant.
+     */
+    public static <T> T runAs(String tenantId, Supplier<T> work) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("TenantContext.runAs must not be called inside a transaction");
+        }
+        String previous = CURRENT_TENANT.get();
+        CURRENT_TENANT.set(tenantId);
+        try {
+            return work.get();
+        } finally {
+            if (previous != null) {
+                CURRENT_TENANT.set(previous);
+            } else {
+                CURRENT_TENANT.remove();
+            }
+        }
     }
 }

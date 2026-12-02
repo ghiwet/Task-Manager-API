@@ -40,12 +40,22 @@ public class TenantTransactionManager extends JpaTransactionManager {
             });
         } catch (RuntimeException ex) {
             // Never hand out a transaction that runs without its tenant.
+            abandon(transaction, entityManager, ex);
+            throw new CannotCreateTransactionException("Could not bind the tenant to the transaction", ex);
+        }
+    }
+
+    // Spring doesn't clean up after a failed doBegin, so unbind and close here even if rollback fails.
+    private void abandon(Object transaction, EntityManager entityManager, RuntimeException cause) {
+        try {
             EntityTransaction tx = entityManager.getTransaction();
             if (tx.isActive()) {
                 tx.rollback();
             }
+        } catch (RuntimeException rollbackFailure) {
+            cause.addSuppressed(rollbackFailure);
+        } finally {
             doCleanupAfterCompletion(transaction);
-            throw new CannotCreateTransactionException("Could not bind the tenant to the transaction", ex);
         }
     }
 }

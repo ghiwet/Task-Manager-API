@@ -39,6 +39,9 @@ class TenantScopeGuardTest {
     private static final Pattern SESSION_SCOPED_TENANT = Pattern.compile(
             "(?is)set_config\\(\\s*'app\\.current_tenant'\\s*,[^;]*?,\\s*false\\s*\\)|\\bSET\\s+(SESSION\\s+)?app\\.current_tenant");
 
+    private static final Pattern ANY_TENANT_SETTING = Pattern.compile(
+            "(?is)set_config\\(\\s*'app\\.current_tenant'|\\bSET\\s+(LOCAL\\s+|SESSION\\s+)?app\\.current_tenant");
+
     private static Map<String, String> sources() throws IOException {
         try (Stream<Path> files = Files.walk(MAIN)) {
             return files.filter(f -> f.toString().endsWith(".java"))
@@ -80,6 +83,10 @@ class TenantScopeGuardTest {
         String service = source(sources(), "TaskSearchService.java");
         assertThat(service).contains("new ArrayList<>(List.of(currentTenantFilter()))")
                 .contains("TenantContext.getTenantId()");
+        assertThat(service).as("the tenant-first filters reach the executed query")
+                .contains("BoolQuery.of(b -> b.must(matcher).filter(filters))")
+                .contains(".withQuery(boolQuery)");
+        assertThat(service.split("\\.filter\\(filters\\)", -1)).as("the filters are applied once").hasSize(2);
         assertThat(service.split("NativeQuery\\.builder\\(", -1)).as("one query builder").hasSize(2);
         assertThat(service.split("\\.withQuery\\(", -1)).as("one query entry point").hasSize(2);
         Matcher m = PUBLIC_METHOD_PARAMS.matcher(service);
@@ -122,6 +129,9 @@ class TenantScopeGuardTest {
     void nothingSetsTheTenantOnAConnectionSession() throws IOException {
         Map<String, String> sources = sources();
         assertThat(filesMatching(sources, SESSION_SCOPED_TENANT)).as("session-scoped tenant settings").isEmpty();
+        assertThat(filesMatching(sources, ANY_TENANT_SETTING))
+                .as("only the transaction manager sets the tenant; others use TenantContext.runAs")
+                .containsExactly("TenantTransactionManager.java");
         assertThat(source(sources, "TenantTransactionManager.java"))
                 .contains("set_config('app.current_tenant', ?, true)");
     }

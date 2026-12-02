@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * Threat #21: the outbox holds every tenant's events (titles and descriptions), so the app role may
  * only stage events for its own tenant and can't read or change any row directly; the relay works
- * through V14's owner-run functions. Runs as app_rls; checks stored rows through the container superuser.
+ * through V15's owner-run functions. Runs as app_rls; checks stored rows through the container superuser.
  */
 @SpringBootTest
 @EmbeddedKafka(partitions = 1)

@@ -19,6 +19,7 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Set;
@@ -36,12 +37,15 @@ public class AppUserService implements UserDetailsService {
 
     private final PasswordChangeAttemptLimiter attemptLimiter;
 
+    private final TransactionTemplate transactionTemplate;
+
     public AppUserService(AppUserRepository userRepository, PasswordEncoder passwordEncoder, AuditService auditService,
-                          PasswordChangeAttemptLimiter attemptLimiter) {
+                          PasswordChangeAttemptLimiter attemptLimiter, TransactionTemplate transactionTemplate) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.auditService = auditService;
         this.attemptLimiter = attemptLimiter;
+        this.transactionTemplate = transactionTemplate;
     }
 
     // Load user for authentication
@@ -77,6 +81,7 @@ public class AppUserService implements UserDetailsService {
         if (!isAdmin && !newUser.getUsername().equals(actingUser)) {
             throw new AccessDeniedException("Only an admin can register another user");
         }
+        // Checked before hashing, so a taken name costs no bcrypt; a race past it hits UNIQUE below.
         if (userRepository.isUsernameTaken(newUser.getUsername())) {
             throw new IllegalStateException(USERNAME_TAKEN);
         }
@@ -103,37 +108,62 @@ public class AppUserService implements UserDetailsService {
         return userRepository.findAll();
     }
 
-    @Transactional
+    /**
+     * Updates a user's password: the user themselves (with their current password) or an admin
+     * (audited, threat #12). Ownership is enforced here, not only in the controller (threat #10).
+     *
+     * <p>Not {@code @Transactional}, so no slow step holds a pooled connection: a self-service change
+     * counts the attempt (Redis), checks the current password and hashes the new one outside any
+     * transaction, then writes only if the stored hash is still the one it verified (compare-and-set),
+     * so a concurrent change, such as an admin's reset, can't be overwritten. A rejected attempt is
+     * audited in its own transaction.
+     */
     public AppUser updateUser(String username, UserUpdateDto updates, String actingUser, boolean isAdmin) {
-        // Ownership is enforced here, not only in the controller (threat #10).
         if (!isAdmin && !actingUser.equals(username)) {
             throw new AccessDeniedException("Only the user or an admin can update this account");
         }
-        AppUser existingUser = userRepository.findByUsername(username)
-                .orElseThrow(() -> new AppUserNotFoundException("Username doesn't exist"));
-
-        // Only the password is updatable; roles are never bound from the body, so a user
-        // can't grant themselves ROLE_ADMIN.
+        // Only the password is updatable; roles are never bound from the body, so a user can't
+        // grant themselves ROLE_ADMIN.
         if (updates.password() != null) {
-            // A stolen token alone must not be enough to take the account over (threat #12),
-            // nor to guess the current password: misses are counted, locked out and audited.
             if (actingUser.equals(username)) {
-                attemptLimiter.checkNotLocked(username);
-                if (updates.currentPassword() == null
-                        || !passwordEncoder.matches(updates.currentPassword(), existingUser.getPassword())) {
-                    attemptLimiter.recordFailure(username);
-                    auditService.recordIndependently(AuditAction.PASSWORD_CHANGE_REJECTED, "user", username);
-                    throw new CurrentPasswordMismatchException();
-                }
-                attemptLimiter.reset(username);
-            }
-            existingUser.setPassword(passwordEncoder.encode(updates.password()));
-            // Audit only the cross-user case: an admin resetting someone else's password.
-            if (!actingUser.equals(username)) {
-                auditService.record(AuditAction.PASSWORD_RESET, "user", username);
+                changeOwnPassword(username, updates);
+            } else {
+                resetPassword(username, updates.password());
             }
         }
-        return userRepository.save(existingUser);
+        return userRepository.findByUsername(username)
+                .orElseThrow(() -> new AppUserNotFoundException("Username doesn't exist"));
+    }
+
+    private void changeOwnPassword(String username, UserUpdateDto updates) {
+        attemptLimiter.acquireAttempt(username);
+        String verifiedHash = userRepository.findByUsername(username)
+                .orElseThrow(() -> new AppUserNotFoundException("Username doesn't exist"))
+                .getPassword();
+        if (updates.currentPassword() == null || !passwordEncoder.matches(updates.currentPassword(), verifiedHash)) {
+            auditService.recordIndependently(AuditAction.PASSWORD_CHANGE_REJECTED, "user", username);
+            throw new CurrentPasswordMismatchException();
+        }
+        attemptLimiter.reset(username);
+        String newHash = passwordEncoder.encode(updates.password());
+        Integer updated = transactionTemplate.execute(status ->
+                userRepository.updatePasswordIfUnchanged(username, verifiedHash, newHash));
+        if (updated == null || updated == 0) {
+            // Changed since it was verified: the password the caller supplied is no longer current.
+            throw new CurrentPasswordMismatchException();
+        }
+    }
+
+    // An admin resetting someone else's password is audited in the same transaction.
+    private void resetPassword(String username, String newPassword) {
+        String newHash = passwordEncoder.encode(newPassword);
+        transactionTemplate.executeWithoutResult(status -> {
+            AppUser user = userRepository.findByUsername(username)
+                    .orElseThrow(() -> new AppUserNotFoundException("Username doesn't exist"));
+            user.setPassword(newHash);
+            auditService.record(AuditAction.PASSWORD_RESET, "user", username);
+            userRepository.save(user);
+        });
     }
 
     @Transactional
