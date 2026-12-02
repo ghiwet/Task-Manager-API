@@ -3,7 +3,7 @@
 [![CI](https://github.com/ghiwet/Task-Manager-API/actions/workflows/ci.yml/badge.svg)](https://github.com/ghiwet/Task-Manager-API/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-25-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-brightgreen)
-![Version](https://img.shields.io/badge/version-1.1.0-blue)
+![Version](https://img.shields.io/badge/version-1.1.1-blue)
 
 > A production-shaped, event-driven task API — multi-tenant, observable, AI-enabled, and deployable from Docker to Kubernetes.
 
@@ -195,7 +195,7 @@ GitHub Actions runs the build + full test suite on every push and PR (`ci.yml`),
 job (Node 24: `npm ci`, lint, Vitest, `tsc -b` + Vite build). Pushing a version tag
 publishes a container image to GitHub Container Registry (`release.yml`):
 ```bash
-git tag v1.1.0 && git push origin v1.1.0   # → ghcr.io/ghiwet/task-manager-api:1.1.0 (+ :latest)
+git tag v1.1.1 && git push origin v1.1.1   # → ghcr.io/ghiwet/task-manager-api:1.1.1 (+ :latest)
 ```
 
 ### 🔒 Security Scanning (CI)
@@ -221,7 +221,7 @@ Deployment's `"1"`) makes the app wait for it to reach `Succeeded` before starti
 
 ```bash
 helm install tm helm/task-manager \
-  --set image.tag=1.1.0 \
+  --set image.tag=1.1.1 \
   --set secrets.flywayPassword=... \
   --set secrets.datasourcePassword=... \
   --set secrets.openaiApiKey=$OPENAI_API_KEY   # supply real secrets via --set or a private values file
@@ -276,8 +276,8 @@ terraform init
 terraform apply -auto-approve -target=module.cluster
 
 # 2. build the image under the tag the Argo CD Application pins, and load it into the cluster
-(cd .. && ./mvnw clean package -DskipTests && docker build -t ghcr.io/ghiwet/task-manager-api:1.1.0 .)
-kind load docker-image ghcr.io/ghiwet/task-manager-api:1.1.0 --name task-manager
+(cd .. && ./mvnw clean package -DskipTests && docker build -t ghcr.io/ghiwet/task-manager-api:1.1.1 .)
+kind load docker-image ghcr.io/ghiwet/task-manager-api:1.1.1 --name task-manager
 
 # 3. bring up the backing services + Argo CD, which then syncs the app from Git
 terraform apply -auto-approve
@@ -524,8 +524,8 @@ Terraform's `redis_password` / `elasticsearch_app_password`). Traffic is still p
 cluster (threat #40). `BackingServiceAuthTest` covers the refusals and the role's limits.
 
 > **Upgrade order:** images before 1.1.0 don't send the Redis ACL username from the rate limiter. Roll
-> out 1.1.0 (the version the Argo Application pins) **before** `terraform apply` secures the kind
-> cluster's Redis and Elasticsearch; applied first, rate limiting silently fails open until 1.1.0 is
+> out 1.1.0 or later (the Argo Application pins 1.1.1) **before** `terraform apply` secures the kind
+> cluster's Redis and Elasticsearch; applied first, rate limiting silently fails open until it is
 > running (the cache and search keep working, as `SPRING_DATA_REDIS_USERNAME`/`SPRING_ELASTICSEARCH_USERNAME`
 > reach any image).
 

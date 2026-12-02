@@ -26,7 +26,7 @@ spec:
       helm:
         valuesObject:
           image:
-            tag: "1.1.0"
+            tag: "1.1.1"
           secrets:
             create: false
             revision: "3"             # bump after re-sealing: re-runs the migration, rolls the pods
