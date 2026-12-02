@@ -55,6 +55,11 @@ module "backing_services" {
   realm_export_path  = "${path.root}/../keycloak/realm-export.json"
   postgres_password  = var.postgres_owner_password
   kafka_app_password = var.kafka_app_password
+
+  redis_password             = var.redis_password
+  elasticsearch_app_password = var.elasticsearch_app_password
+  redis_config_dir           = "${path.root}/../redis"
+  elasticsearch_config_dir   = "${path.root}/../elasticsearch"
 }
 
 # Bootstrap the Argo CD Application (a CRD instance) — a multi-source app that syncs both the Helm

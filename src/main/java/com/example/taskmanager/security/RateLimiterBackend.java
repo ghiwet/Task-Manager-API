@@ -11,6 +11,8 @@ import io.lettuce.core.codec.ByteArrayCodec;
 import io.lettuce.core.codec.RedisCodec;
 import io.lettuce.core.codec.StringCodec;
 import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -30,6 +32,8 @@ import java.time.Duration;
  */
 @Component
 public class RateLimiterBackend {
+
+    private static final Logger log = LoggerFactory.getLogger(RateLimiterBackend.class);
 
     private final Environment environment;
     private volatile RedisClient redisClient;
@@ -73,9 +77,18 @@ public class RateLimiterBackend {
                 .withHost(environment.getProperty("spring.data.redis.host", "localhost"))
                 .withPort(environment.getProperty("spring.data.redis.port", Integer.class, 6379))
                 .withTimeout(Duration.ofSeconds(1)); // fast fail so a slow/down Redis adds no latency
+        String username = environment.getProperty("spring.data.redis.username", "");
         String password = environment.getProperty("spring.data.redis.password", "");
-        if (!password.isBlank()) {
-            uri.withPassword(password.toCharArray());
+        if (password.isBlank()) {
+            // Every deployed Redis requires auth (threat #28), so this means a missing secret: every
+            // call will fail with NOAUTH and the filter fails open.
+            log.warn("spring.data.redis.password is not set; rate limiting will fail open against an authenticated Redis");
+        } else {
+            if (username.isBlank()) {
+                uri.withPassword(password.toCharArray());
+            } else {
+                uri.withAuthentication(username, password.toCharArray());
+            }
         }
         return uri.build();
     }

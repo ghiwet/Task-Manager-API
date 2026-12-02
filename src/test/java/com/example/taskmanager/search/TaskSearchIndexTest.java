@@ -8,16 +8,15 @@ import com.example.taskmanager.model.Task;
 import com.example.taskmanager.repository.TaskRepository;
 import com.example.taskmanager.tenant.TenantContext;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.test.context.EmbeddedKafka;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
-import org.testcontainers.elasticsearch.ElasticsearchContainer;
 
 import java.time.Duration;
 
@@ -39,14 +38,10 @@ import static org.awaitility.Awaitility.await;
 })
 class TaskSearchIndexTest extends AbstractIntegrationTest {
 
-    @TestConfiguration(proxyBeanMethods = false)
-    static class ElasticsearchTestConfig {
-        @Bean
-        @ServiceConnection
-        ElasticsearchContainer elasticsearch() {
-            return new ElasticsearchContainer("docker.elastic.co/elasticsearch/elasticsearch:9.4.2")
-                    .withEnv("xpack.security.enabled", "false");
-        }
+    // The shared secured Elasticsearch, as the app's least-privilege user (threat #30).
+    @DynamicPropertySource
+    static void elasticsearch(DynamicPropertyRegistry registry) {
+        TestcontainersConfig.registerElasticsearch(registry, TestcontainersConfig.sharedElasticsearch());
     }
 
     @Autowired
@@ -57,6 +52,11 @@ class TaskSearchIndexTest extends AbstractIntegrationTest {
 
     @Autowired
     private TaskRepository taskRepository;
+
+    @BeforeEach
+    void startFromAnEmptyIndex() {
+        SearchTestSupport.clearTasksIndex(repository);
+    }
 
     @Test
     void indexesAndRemovesTasksFromEvents() {

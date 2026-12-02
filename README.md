@@ -106,6 +106,8 @@ AI assistant → custom metrics) — is in **[docs/demo.md](docs/demo.md)**.
 ├── ThreatDragonModels        # STRIDE threat model (OWASP Threat Dragon)
 ├── keycloak/realm-export.json
 ├── kafka/kafka_server_jaas.conf   # inter-broker SASL credentials for docker-compose
+├── elasticsearch/           # app user role + startup script (shared by compose, kind and tests)
+├── redis/start-with-acl.sh  # Redis ACL startup script (shared by compose, kind and tests)
 ├── Dockerfile
 ├── docker-compose.yml
 └── pom.xml
@@ -262,10 +264,12 @@ The Postgres owner (Flyway) password and the app's Kafka SCRAM password have no 
 `terraform.tfvars.example` to the gitignored `terraform.tfvars` and set `postgres_owner_password` to
 `SPRING_FLYWAY_PASSWORD` in the migration SealedSecret, and `kafka_app_password` to the password in the app
 SealedSecret's `SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG` (re-seal if you choose new ones; see "Secrets" below).
-Terraform seeds the broker's `taskmanager-app` credential from a Secret, not an inline value.
+Terraform seeds the broker's `taskmanager-app` credential from a Secret, not an inline value. Likewise
+`redis_password` and `elasticsearch_app_password` must match the app SealedSecret's
+`SPRING_DATA_REDIS_PASSWORD` and `SPRING_ELASTICSEARCH_PASSWORD`.
 ```bash
 cd terraform
-cp terraform.tfvars.example terraform.tfvars   # then set postgres_owner_password + kafka_app_password
+cp terraform.tfvars.example terraform.tfvars   # then set the four passwords (see above)
 terraform init
 
 # 1. create just the cluster
@@ -493,6 +497,39 @@ The app's JAAS line (username + password) is **not in the jar**: local dev gets 
 > `config/application.properties`, same as the other local-dev defaults in this repo. The kind/GitOps
 > deploy uses a different, random app password. The broker's `inter-broker` credential is still a fixed
 > dev value in Terraform.
+
+### 🔑 Redis & Elasticsearch Authentication
+
+Neither store is open to anything on the network (threats #28 and #30), in docker-compose, the kind
+cluster and the tests alike (the tests start them through the same factories and files):
+
+- **Redis** starts through `redis/start-with-acl.sh`, which writes an ACL config (the password never
+  appears on a command line): the default user is off, and the app's user `taskmanager-app` may run every command except Redis's
+  `@dangerous` category (`FLUSHALL`, `CONFIG`, `KEYS`, `CLIENT LIST`, `DEBUG`, …; `INFO` is kept for the
+  health check). Unauthenticated clients get `NOAUTH`, so nobody else can read or plant cache entries,
+  reset rate-limit buckets, or clear the password-change attempt counters, and even the app's own
+  credential can't wipe or reconfigure Redis. The app's password is `spring.data.redis.password` (env
+  `SPRING_DATA_REDIS_PASSWORD`; username `spring.data.redis.username`, default `taskmanager-app`).
+- **Elasticsearch** runs with security on. Anonymous requests get `401`, and the built-in `elastic`
+  superuser has no password. The app logs in as `taskmanager-app`, a file-realm user created at startup by
+  `elasticsearch/start-with-app-user.sh` (password piped in, not passed as an argument) with the
+  `taskmanager_app` role from `elasticsearch/roles.yml`:
+  read/write/maintain the `tasks` index and read cluster health, nothing else (no other indices, no
+  cluster or security administration). The password is `spring.elasticsearch.password`.
+
+Neither password is in the jar: local dev gets them from `config/application.properties` (dev values
+matching `docker-compose.yml`), Kubernetes from the app Secret (Helm `secrets.redisPassword` /
+`secrets.elasticsearchPassword` are `required`; GitOps uses the SealedSecret, whose values match
+Terraform's `redis_password` / `elasticsearch_app_password`). Traffic is still plain HTTP/RESP inside the
+cluster (threat #40). `BackingServiceAuthTest` covers the refusals and the role's limits.
+
+> **Upgrade order:** images built before this change (the Argo Application still pins `1.0.1`) don't
+> send the Redis ACL username from the rate limiter. Pushing this change is safe on its own: Argo rolls
+> the old image onto the new Secret keys (`secrets.revision` 3) while Redis and Elasticsearch are still
+> open. Release and roll out a new image (`v*` tag, bump `image.tag`) **before** `terraform apply`
+> secures them; applied first, rate limiting silently fails open until the new image is running (the
+> cache and search keep working, as `SPRING_DATA_REDIS_USERNAME`/`SPRING_ELASTICSEARCH_USERNAME` reach
+> any image).
 
 ### 🔒 Security Headers
 

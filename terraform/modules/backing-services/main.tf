@@ -122,6 +122,29 @@ resource "kubernetes_service" "postgres" {
 }
 
 # ---------------- Redis (distributed rate limiting + cache) ----------------
+# ACL-protected (threat #28) by the repo's redis/start-with-acl.sh, as in docker-compose: default user
+# off, the app's user may run everything but the dangerous commands (INFO kept for health), password
+# never on a command line. REDISCLI_AUTH lets the probe's redis-cli authenticate.
+resource "kubernetes_config_map" "redis_acl" {
+  metadata {
+    name      = "redis-acl"
+    namespace = var.namespace
+  }
+  data = {
+    "start-with-acl.sh" = file("${var.redis_config_dir}/start-with-acl.sh")
+  }
+}
+
+resource "kubernetes_secret" "redis_auth" {
+  metadata {
+    name      = "redis-auth"
+    namespace = var.namespace
+  }
+  data = {
+    REDIS_PASSWORD = var.redis_password
+  }
+}
+
 resource "kubernetes_deployment" "redis" {
   metadata {
     name      = "redis"
@@ -132,14 +155,53 @@ resource "kubernetes_deployment" "redis" {
     replicas = 1
     selector { match_labels = local.redis }
     template {
-      metadata { labels = local.redis }
+      metadata {
+        labels = local.redis
+        # Restart on a changed password: the Secret's resourceVersion, not a hash of the password.
+        annotations = {
+          "task-manager/redis-auth-version" = kubernetes_secret.redis_auth.metadata[0].resource_version
+          "task-manager/redis-acl-version"  = kubernetes_config_map.redis_acl.metadata[0].resource_version
+        }
+      }
       spec {
+        volume {
+          name = "acl"
+          config_map {
+            name         = kubernetes_config_map.redis_acl.metadata[0].name
+            default_mode = "0755"
+          }
+        }
         container {
-          name  = "redis"
-          image = var.redis_image
+          name    = "redis"
+          image   = var.redis_image
+          command = ["/usr/local/bin/start-with-acl.sh"]
+          env {
+            name = "REDIS_PASSWORD"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret.redis_auth.metadata[0].name
+                key  = "REDIS_PASSWORD"
+              }
+            }
+          }
+          env {
+            name = "REDISCLI_AUTH"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret.redis_auth.metadata[0].name
+                key  = "REDIS_PASSWORD"
+              }
+            }
+          }
+          volume_mount {
+            name       = "acl"
+            mount_path = "/usr/local/bin/start-with-acl.sh"
+            sub_path   = "start-with-acl.sh"
+            read_only  = true
+          }
           port { container_port = 6379 }
           readiness_probe {
-            exec { command = ["redis-cli", "ping"] }
+            exec { command = ["redis-cli", "--user", "taskmanager-app", "--no-auth-warning", "ping"] }
             initial_delay_seconds = 5
             period_seconds        = 5
           }
@@ -163,7 +225,31 @@ resource "kubernetes_service" "redis" {
   }
 }
 
-# ---------------- Elasticsearch (single-node, security off for the demo) ----------------
+# ---------------- Elasticsearch (single-node) ----------------
+# Security on (threat #30), started as in docker-compose: start-with-app-user.sh creates the app's
+# file-realm user with the role in roles.yml (both from elasticsearch/ in the repo), anonymous
+# requests get 401, and the built-in "elastic" superuser has no password. Plain HTTP (threat #40).
+resource "kubernetes_secret" "elasticsearch_app" {
+  metadata {
+    name      = "elasticsearch-app"
+    namespace = var.namespace
+  }
+  data = {
+    ES_APP_PASSWORD = var.elasticsearch_app_password
+  }
+}
+
+resource "kubernetes_config_map" "elasticsearch_security" {
+  metadata {
+    name      = "elasticsearch-security"
+    namespace = var.namespace
+  }
+  data = {
+    "roles.yml"              = file("${var.elasticsearch_config_dir}/roles.yml")
+    "start-with-app-user.sh" = file("${var.elasticsearch_config_dir}/start-with-app-user.sh")
+  }
+}
+
 resource "kubernetes_deployment" "elasticsearch" {
   metadata {
     name      = "elasticsearch"
@@ -174,28 +260,73 @@ resource "kubernetes_deployment" "elasticsearch" {
     replicas = 1
     selector { match_labels = local.elasticsearch }
     template {
-      metadata { labels = local.elasticsearch }
+      metadata {
+        labels = local.elasticsearch
+        # Restart on a changed password or role file (resourceVersions, not hashes of the password).
+        annotations = {
+          "task-manager/elasticsearch-app-version"      = kubernetes_secret.elasticsearch_app.metadata[0].resource_version
+          "task-manager/elasticsearch-security-version" = kubernetes_config_map.elasticsearch_security.metadata[0].resource_version
+        }
+      }
       spec {
+        volume {
+          name = "security"
+          config_map {
+            name         = kubernetes_config_map.elasticsearch_security.metadata[0].name
+            default_mode = "0755"
+          }
+        }
         container {
           name  = "elasticsearch"
           image = var.elasticsearch_image
+          args  = ["/usr/local/bin/start-with-app-user.sh"]
           env {
             name  = "discovery.type"
             value = "single-node"
           }
           env {
             name  = "xpack.security.enabled"
+            value = "true"
+          }
+          env {
+            name  = "xpack.security.http.ssl.enabled"
+            value = "false"
+          }
+          env {
+            name  = "xpack.security.transport.ssl.enabled"
             value = "false"
           }
           env {
             name  = "ES_JAVA_OPTS"
             value = "-Xms512m -Xmx512m"
           }
+          env {
+            name = "ES_APP_PASSWORD"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret.elasticsearch_app.metadata[0].name
+                key  = "ES_APP_PASSWORD"
+              }
+            }
+          }
+          volume_mount {
+            name       = "security"
+            mount_path = "/usr/share/elasticsearch/config/roles.yml"
+            sub_path   = "roles.yml"
+            read_only  = true
+          }
+          volume_mount {
+            name       = "security"
+            mount_path = "/usr/local/bin/start-with-app-user.sh"
+            sub_path   = "start-with-app-user.sh"
+            read_only  = true
+          }
           port { container_port = 9200 }
+          # Authenticated as the app user (cluster "monitor" in its role), so ready means the user works.
           readiness_probe {
-            http_get {
-              path = "/_cluster/health"
-              port = 9200
+            exec {
+              # Credentials piped to curl's config on stdin, so the password isn't on a command line.
+              command = ["sh", "-c", "printf 'user = \"taskmanager-app:%s\"\\n' \"$ES_APP_PASSWORD\" | curl -fsS -K - http://localhost:9200/_cluster/health >/dev/null"]
             }
             initial_delay_seconds = 20
             period_seconds        = 10

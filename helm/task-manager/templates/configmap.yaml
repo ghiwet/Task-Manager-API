@@ -12,7 +12,9 @@ data:
   SPRING_KAFKA_PROPERTIES_SASL_MECHANISM: {{ .Values.config.kafkaSaslMechanism | quote }}
   REDIS_HOST: {{ .Values.config.redisHost | quote }}
   REDIS_PORT: {{ .Values.config.redisPort | quote }}
+  SPRING_DATA_REDIS_USERNAME: {{ .Values.config.redisUsername | quote }}
   ELASTICSEARCH_URIS: {{ .Values.config.elasticsearchUris | quote }}
+  SPRING_ELASTICSEARCH_USERNAME: {{ .Values.config.elasticsearchUsername | quote }}
   KEYCLOAK_BASE_URL: {{ .Values.config.keycloakBaseUrl | quote }}
   KEYCLOAK_CLIENT_ID: {{ .Values.config.keycloakClientId | quote }}
   BASE_URL: {{ .Values.config.baseUrl | quote }}

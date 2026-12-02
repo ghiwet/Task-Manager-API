@@ -8,17 +8,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.elasticsearch.ElasticsearchContainer;
 
 import java.time.Duration;
 import java.util.List;
@@ -46,14 +44,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class TaskSearchTest extends AbstractIntegrationTest {
 
-    @TestConfiguration(proxyBeanMethods = false)
-    static class ElasticsearchTestConfig {
-        @Bean
-        @ServiceConnection
-        ElasticsearchContainer elasticsearch() {
-            return new ElasticsearchContainer("docker.elastic.co/elasticsearch/elasticsearch:9.4.2")
-                    .withEnv("xpack.security.enabled", "false");
-        }
+    // The shared secured Elasticsearch, as the app's least-privilege user (threat #30).
+    @DynamicPropertySource
+    static void elasticsearch(DynamicPropertyRegistry registry) {
+        TestcontainersConfig.registerElasticsearch(registry, TestcontainersConfig.sharedElasticsearch());
     }
 
     @Autowired
@@ -67,6 +61,7 @@ class TaskSearchTest extends AbstractIntegrationTest {
 
     @BeforeAll
     void indexTasks() {
+        SearchTestSupport.clearTasksIndex(repository);
         repository.saveAll(List.of(
                 doc("1", "alice", "tenant-a", "buy milk", "at the corner store"),
                 doc("2", "alice", "tenant-a", "walk the dog", "in the park"),

@@ -1,0 +1,9 @@
+# Least-privilege role for the app's Elasticsearch user (threat #30): read, write and auto-create the
+# "tasks" index only ("maintenance" covers the refresh Spring Data runs after a save). "monitor" lets
+# the actuator health check read cluster health; no other cluster or security privileges, so the
+# app's credential can't read other indices or manage users.
+taskmanager_app:
+  cluster: ["monitor"]
+  indices:
+    - names: ["tasks"]
+      privileges: ["read", "write", "create_index", "view_index_metadata", "auto_configure", "maintenance"]

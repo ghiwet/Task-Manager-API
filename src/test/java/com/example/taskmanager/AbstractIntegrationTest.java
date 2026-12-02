@@ -14,7 +14,8 @@ import org.springframework.test.context.TestPropertySource;
         "spring.autoconfigure.exclude=org.springframework.ai.vectorstore.pgvector.autoconfigure.PgVectorStoreAutoConfiguration",
         // @EmbeddedKafka runs unauthenticated; override the SASL default meant for the real broker.
         "spring.kafka.security.protocol=PLAINTEXT",
-        // Never index into a locally running Elasticsearch; search tests bring their own via @ServiceConnection.
+        // Never index into a locally running Elasticsearch; search tests point at the shared secured
+        // container with @DynamicPropertySource (TestcontainersConfig.registerElasticsearch), which wins.
         "spring.elasticsearch.uris=http://localhost:1"
 })
 public abstract class AbstractIntegrationTest {

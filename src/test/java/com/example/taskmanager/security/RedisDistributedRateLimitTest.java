@@ -1,11 +1,11 @@
 package com.example.taskmanager.security;
 
+import com.example.taskmanager.TestcontainersConfig;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.utility.DockerImageName;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -20,7 +20,7 @@ class RedisDistributedRateLimitTest {
 
     @BeforeAll
     static void startRedis() {
-        redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine")).withExposedPorts(6379);
+        redis = TestcontainersConfig.securedRedis();
         redis.start();
     }
 
@@ -35,7 +35,9 @@ class RedisDistributedRateLimitTest {
     void limitIsSharedAcrossInstances() {
         MockEnvironment environment = new MockEnvironment()
                 .withProperty("spring.data.redis.host", redis.getHost())
-                .withProperty("spring.data.redis.port", String.valueOf(redis.getMappedPort(6379)));
+                .withProperty("spring.data.redis.port", String.valueOf(redis.getMappedPort(6379)))
+                .withProperty("spring.data.redis.username", TestcontainersConfig.REDIS_USER)
+                .withProperty("spring.data.redis.password", TestcontainersConfig.REDIS_PASSWORD);
         RateLimiterBackend instanceA = new RateLimiterBackend(environment);
         RateLimiterBackend instanceB = new RateLimiterBackend(environment);
         try {

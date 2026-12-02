@@ -35,7 +35,11 @@ config:
   kafkaSaslMechanism: SCRAM-SHA-512
   redisHost: redis
   redisPort: 6379
+  # The app's Redis ACL user (threat #28); empty for a Redis that only uses requirepass.
+  redisUsername: taskmanager-app
   elasticsearchUris: http://elasticsearch:9200
+  # The app's least-privilege Elasticsearch user (threat #30; role in elasticsearch/roles.yml).
+  elasticsearchUsername: taskmanager-app
   keycloakBaseUrl: http://keycloak:8080
   keycloakClientId: springboot-app
   baseUrl: http://localhost:8080
@@ -63,6 +67,10 @@ secrets:
   # default, required when secrets.create=true. E.g.
   # org.apache.kafka.common.security.scram.ScramLoginModule required username="taskmanager-app" password="...";
   kafkaSaslJaasConfig: ""
+  # Redis password (threat #28); no default, required when secrets.create=true.
+  redisPassword: ""
+  # Password of the app's Elasticsearch user (threat #30); no default, required when secrets.create=true.
+  elasticsearchPassword: ""
   keycloakClientSecret: secret123
   openaiApiKey: ""
 

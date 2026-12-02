@@ -30,3 +30,25 @@ variable "kafka_app_password" {
     error_message = "kafka_app_password must be at least 16 characters of letters, digits, '_' or '-'."
   }
 }
+
+variable "redis_password" {
+  description = "Redis password (threat #28); no default (gitignored terraform.tfvars). Must match SPRING_DATA_REDIS_PASSWORD in argocd/secrets/task-manager-sealedsecret.yaml."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,}$", var.redis_password))
+    error_message = "redis_password must be at least 16 characters of letters, digits, '_' or '-'."
+  }
+}
+
+variable "elasticsearch_app_password" {
+  description = "Password of the app's Elasticsearch user (threat #30); no default (gitignored terraform.tfvars). Must match SPRING_ELASTICSEARCH_PASSWORD in argocd/secrets/task-manager-sealedsecret.yaml."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,}$", var.elasticsearch_app_password))
+    error_message = "elasticsearch_app_password must be at least 16 characters of letters, digits, '_' or '-'."
+  }
+}

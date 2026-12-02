@@ -36,6 +36,40 @@ variable "kafka_app_password" {
   }
 }
 
+variable "redis_password" {
+  description = "Redis password (threat #28); no default, must match SPRING_DATA_REDIS_PASSWORD in the app SealedSecret."
+  type        = string
+  sensitive   = true
+
+  # Written into the ACL line `user taskmanager-app on >{value} ...` by redis/start-with-acl.sh, where
+  # spaces would split the rule; hence the restricted alphabet.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,}$", var.redis_password))
+    error_message = "redis_password must be at least 16 characters of letters, digits, '_' or '-'."
+  }
+}
+
+variable "elasticsearch_app_password" {
+  description = "Password of the app's Elasticsearch user (threat #30); no default, must match SPRING_ELASTICSEARCH_PASSWORD in the app SealedSecret."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,}$", var.elasticsearch_app_password))
+    error_message = "elasticsearch_app_password must be at least 16 characters of letters, digits, '_' or '-'."
+  }
+}
+
+variable "redis_config_dir" {
+  description = "Directory holding start-with-acl.sh (the repo's redis/)."
+  type        = string
+}
+
+variable "elasticsearch_config_dir" {
+  description = "Directory holding roles.yml and start-with-app-user.sh (the repo's elasticsearch/)."
+  type        = string
+}
+
 variable "redis_image" {
   type    = string
   default = "redis:7-alpine"
