@@ -42,7 +42,8 @@ public class ResilientChatClient {
 
     // Fires after retries are exhausted or when the circuit is open (CallNotPermittedException).
     String generateFallback(String systemPrompt, String userPrompt, Throwable t) {
-        log.warn("OpenAI chat call failed; returning degraded response: {}", t.toString());
+        // Class only: a provider error can echo the prompt (threat #35).
+        log.warn("OpenAI chat call failed; returning degraded response: {}", t.getClass().getName());
         return UNAVAILABLE_MESSAGE;
     }
 

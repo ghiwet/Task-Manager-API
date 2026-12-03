@@ -37,7 +37,7 @@ public class TaskEmbeddingConsumer {
         } catch (Exception ex) {
             // Fail open: a pgvector blip or bad event skips instead of stalling the partition.
             // Caught outside the service's transaction so it rolls back.
-            log.warn("Failed to sync embedding for task {} ({}); skipping", event.getTaskId(), ex.getMessage());
+            log.warn("Failed to sync embedding for task {} ({}); skipping", event.getTaskId(), ex.getClass().getName());
         }
     }
 }

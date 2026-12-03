@@ -27,22 +27,15 @@ public class TaskNotificationConsumer {
         TaskEvent event = record.value();
         meterRegistry.counter("kafka.events.consumed.total", "type", event.getEventType().name()).increment();
 
-        log.info("Received task event: type={}, taskId={}, title='{}', partition={}, offset={}",
-                event.getEventType(),
-                event.getTaskId(),
-                event.getTitle(),
-                record.partition(),
-                record.offset());
+        // Ids only: task content never goes to the logs (threat #35).
+        log.info("Received task event: type={}, taskId={}, partition={}, offset={}",
+                event.getEventType(), event.getTaskId(), record.partition(), record.offset());
 
         switch (event.getEventType()) {
-            case CREATED -> log.info("[NOTIFICATION] Task '{}' (ID: {}) was created",
-                    event.getTitle(), event.getTaskId());
-            case UPDATED -> log.info("[NOTIFICATION] Task '{}' (ID: {}) was updated",
-                    event.getTitle(), event.getTaskId());
-            case COMPLETED -> log.info("[NOTIFICATION] Task '{}' (ID: {}) has been completed!",
-                    event.getTitle(), event.getTaskId());
-            case DELETED -> log.info("[NOTIFICATION] Task '{}' (ID: {}) was deleted",
-                    event.getTitle(), event.getTaskId());
+            case CREATED -> log.info("[NOTIFICATION] Task {} was created", event.getTaskId());
+            case UPDATED -> log.info("[NOTIFICATION] Task {} was updated", event.getTaskId());
+            case COMPLETED -> log.info("[NOTIFICATION] Task {} has been completed", event.getTaskId());
+            case DELETED -> log.info("[NOTIFICATION] Task {} was deleted", event.getTaskId());
         }
     }
 }

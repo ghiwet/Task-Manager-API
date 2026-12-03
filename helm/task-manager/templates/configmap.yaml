@@ -19,6 +19,7 @@ data:
   KEYCLOAK_CLIENT_ID: {{ .Values.config.keycloakClientId | quote }}
   BASE_URL: {{ .Values.config.baseUrl | quote }}
   MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: {{ .Values.config.otlpTracingEndpoint | quote }}
+  TRACING_SAMPLING_PROBABILITY: {{ .Values.config.tracingSamplingProbability | quote }}
   SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL: {{ .Values.config.openaiChatModel | quote }}
   TRUSTED_PROXIES: {{ .Values.config.trustedProxies | quote }}
   # Expose the readiness/liveness health groups used by the probes.

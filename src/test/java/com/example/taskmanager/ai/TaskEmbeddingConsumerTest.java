@@ -25,7 +25,7 @@ class TaskEmbeddingConsumerTest {
         TaskEmbeddingConsumer consumer = new TaskEmbeddingConsumer(service);
 
         TaskEvent event = TaskEvent.builder()
-                .taskId(1L).title("t").owner("u").tenantId("tenant-a")
+                .taskId(1L).tenantId("tenant-a")
                 .eventType(TaskEventType.CREATED).build();
 
         // Fail open: the exception is swallowed so the offset can advance.
@@ -38,7 +38,7 @@ class TaskEmbeddingConsumerTest {
         TaskEmbeddingConsumer consumer = new TaskEmbeddingConsumer(service);
 
         TaskEvent event = TaskEvent.builder()
-                .taskId(2L).title("t").owner("u").tenantId("  ")
+                .taskId(2L).tenantId("  ")
                 .eventType(TaskEventType.CREATED).build();
 
         consumer.onTaskEvent(recordFor(event));

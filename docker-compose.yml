@@ -165,20 +165,27 @@ services:
       - kafka_data:/var/lib/kafka/data
       - ./kafka/kafka_server_jaas.conf:/etc/kafka/secrets/kafka_server_jaas.conf:ro
 
+  # Local debugging only (threat #33): bound to localhost and behind a login form. READONLY only hides
+  # the UI's write actions; its Kafka account is still a super user. Events carry ids only, so messages
+  # show no task content.
   kafka-ui:
-    image: provectuslabs/kafka-ui:latest
+    image: provectuslabs/kafka-ui:v0.7.2
     container_name: taskmanager_kafka_ui
     restart: always
     depends_on:
       - kafka
     environment:
+      AUTH_TYPE: LOGIN_FORM
+      SPRING_SECURITY_USER_NAME: admin
+      SPRING_SECURITY_USER_PASSWORD: kafka-ui-dev
+      KAFKA_CLUSTERS_0_READONLY: "true"
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
       KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: SASL_PLAINTEXT
       KAFKA_CLUSTERS_0_PROPERTIES_SASL_MECHANISM: SCRAM-SHA-512
       KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="kafka-ui" password="kafka-ui-secret";'
     ports:
-      - "8083:8080"
+      - "127.0.0.1:8083:8080"
 
   prometheus:
     image: prom/prometheus:v3.4.1

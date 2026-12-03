@@ -44,6 +44,9 @@ config:
   keycloakClientId: springboot-app
   baseUrl: http://localhost:8080
   otlpTracingEndpoint: http://tempo:4318/v1/traces
+  # Fraction of requests traced (threat #35: spans live outside RLS). The jar defaults to 1.0 for
+  # the local demo; deployments sample less.
+  tracingSamplingProbability: "0.1"
   openaiChatModel: gpt-4o-mini
   # Regex of proxies trusted for X-Forwarded-For (threat #16); empty = none. E.g. "10\\.244\\.\\d+\\.\\d+"
   trustedProxies: ""

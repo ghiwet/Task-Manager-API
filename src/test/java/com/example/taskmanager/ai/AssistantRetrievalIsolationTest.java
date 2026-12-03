@@ -72,9 +72,9 @@ class AssistantRetrievalIsolationTest {
         Long carolTaskId = persistTask("grocery shopping for vegetables", "carol", "tenant-a");
         Long bobTaskId = persistTask("grocery budget spreadsheet", "bob", "tenant-b");
 
-        embeddingService.upsert(taskEvent(aliceTaskId, "grocery list milk and eggs", "alice", "tenant-a"));
-        embeddingService.upsert(taskEvent(carolTaskId, "grocery shopping for vegetables", "carol", "tenant-a"));
-        embeddingService.upsert(taskEvent(bobTaskId, "grocery budget spreadsheet", "bob", "tenant-b"));
+        embeddingService.upsert(taskEvent(aliceTaskId, "tenant-a"));
+        embeddingService.upsert(taskEvent(carolTaskId, "tenant-a"));
+        embeddingService.upsert(taskEvent(bobTaskId, "tenant-b"));
 
         // alice (tenant-a) sees only her own task — not carol's (same tenant, different owner).
         assertEquals(List.of(aliceTaskId), taskIds(retrieveAs("tenant-a", "alice")));
@@ -119,11 +119,9 @@ class AssistantRetrievalIsolationTest {
                 .toList();
     }
 
-    private TaskEvent taskEvent(Long id, String title, String owner, String tenantId) {
+    private TaskEvent taskEvent(Long id, String tenantId) {
         return TaskEvent.builder()
                 .taskId(id)
-                .title(title)
-                .owner(owner)
                 .tenantId(tenantId)
                 .eventType(TaskEventType.CREATED)
                 .build();

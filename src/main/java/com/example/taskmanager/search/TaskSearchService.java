@@ -76,7 +76,8 @@ public class TaskSearchService {
             List<TaskSearchResult> results = hits.getSearchHits().stream().map(this::toResult).toList();
             return new TaskSearchResponse(results, hits.getTotalHits());
         } catch (Exception ex) {
-            log.warn("Search unavailable ({}); returning empty results", ex.getMessage());
+            // Class only: an Elasticsearch error can echo the query (threat #35).
+            log.warn("Search unavailable ({}); returning empty results", ex.getClass().getName());
             return new TaskSearchResponse(List.of(), 0);
         }
     }

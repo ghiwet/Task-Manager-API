@@ -49,7 +49,7 @@ public class TaskSearchIndexService {
                     .completed(t.isCompleted())
                     .build());
         } catch (Exception ex) {
-            log.warn("Failed to index task {} for search ({}); skipping", event.getTaskId(), ex.getMessage());
+            log.warn("Failed to index task {} for search ({}); skipping", event.getTaskId(), ex.getClass().getName());
         }
     }
 
@@ -67,7 +67,7 @@ public class TaskSearchIndexService {
                 }
             });
         } catch (Exception ex) {
-            log.warn("Failed to remove task {} from search index ({}); skipping", event.getTaskId(), ex.getMessage());
+            log.warn("Failed to remove task {} from search index ({}); skipping", event.getTaskId(), ex.getClass().getName());
         }
     }
 

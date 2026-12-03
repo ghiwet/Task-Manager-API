@@ -107,13 +107,14 @@ class TaskEventIntegrationTest extends AbstractIntegrationTest {
     void whenTaskCreated_thenCreatedEventPublished() throws Exception {
         TaskCreateDto dto = new TaskCreateDto("Integration Test Task", "Description", false);
 
-        taskService.createTask(dto, TEST_OWNER);
+        TaskDto created = taskService.createTask(dto, TEST_OWNER);
 
         ConsumerRecord<String, TaskEvent> record = records.poll(10, TimeUnit.SECONDS);
         assertThat(record).isNotNull();
         assertThat(record.value().getEventType()).isEqualTo(TaskEventType.CREATED);
-        assertThat(record.value().getTitle()).isEqualTo("Integration Test Task");
-        assertThat(record.value().isCompleted()).isFalse();
+        // Ids only (threats #33, #35): the event identifies the task, consumers reload its content.
+        assertThat(record.value().getTaskId()).isEqualTo(created.getId());
+        assertThat(record.value().getTenantId()).isNotBlank();
     }
 
     @Test
@@ -127,7 +128,7 @@ class TaskEventIntegrationTest extends AbstractIntegrationTest {
         ConsumerRecord<String, TaskEvent> record = records.poll(10, TimeUnit.SECONDS);
         assertThat(record).isNotNull();
         assertThat(record.value().getEventType()).isEqualTo(TaskEventType.COMPLETED);
-        assertThat(record.value().isCompleted()).isTrue();
+        assertThat(record.value().getTaskId()).isEqualTo(created.getId());
     }
 
     @Test
@@ -141,7 +142,7 @@ class TaskEventIntegrationTest extends AbstractIntegrationTest {
         ConsumerRecord<String, TaskEvent> record = records.poll(10, TimeUnit.SECONDS);
         assertThat(record).isNotNull();
         assertThat(record.value().getEventType()).isEqualTo(TaskEventType.UPDATED);
-        assertThat(record.value().getTitle()).isEqualTo("Updated Title");
+        assertThat(record.value().getTaskId()).isEqualTo(created.getId());
     }
 
     @Test
@@ -155,7 +156,7 @@ class TaskEventIntegrationTest extends AbstractIntegrationTest {
         ConsumerRecord<String, TaskEvent> record = records.poll(10, TimeUnit.SECONDS);
         assertThat(record).isNotNull();
         assertThat(record.value().getEventType()).isEqualTo(TaskEventType.DELETED);
-        assertThat(record.value().getTitle()).isEqualTo("Delete Me");
+        assertThat(record.value().getTaskId()).isEqualTo(created.getId());
     }
 
     @Test

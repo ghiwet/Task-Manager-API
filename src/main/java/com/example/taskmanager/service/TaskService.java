@@ -200,10 +200,6 @@ public class TaskService {
     private void publishEvent(Task task, TaskEventType eventType) {
         TaskEvent event = TaskEvent.builder()
                 .taskId(task.getId())
-                .title(task.getTitle())
-                .description(task.getDescription())
-                .completed(task.isCompleted())
-                .owner(task.getOwner())
                 .tenantId(task.getTenantId())
                 .eventType(eventType)
                 .timestamp(DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(LocalDateTime.now()))

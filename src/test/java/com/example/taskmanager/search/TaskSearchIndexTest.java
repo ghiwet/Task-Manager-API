@@ -62,11 +62,11 @@ class TaskSearchIndexTest extends AbstractIntegrationTest {
     void indexesAndRemovesTasksFromEvents() {
         Long taskId = persistTask("buy milk", "tenant-a", "alice");
 
-        consumer.onTaskEvent(record(event(TaskEventType.CREATED, taskId, "tenant-a", "alice")));
+        consumer.onTaskEvent(record(event(TaskEventType.CREATED, taskId, "tenant-a")));
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(repository.findById(String.valueOf(taskId))).isPresent());
 
-        consumer.onTaskEvent(record(event(TaskEventType.DELETED, taskId, "tenant-a", "alice")));
+        consumer.onTaskEvent(record(event(TaskEventType.DELETED, taskId, "tenant-a")));
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(repository.findById(String.valueOf(taskId))).isEmpty());
     }
@@ -77,7 +77,7 @@ class TaskSearchIndexTest extends AbstractIntegrationTest {
         // DB write (the outbox pattern), so this simulates a forged/stale event.
         long forgedTaskId = 999_999L;
 
-        consumer.onTaskEvent(record(event(TaskEventType.CREATED, forgedTaskId, "tenant-a", "mallory")));
+        consumer.onTaskEvent(record(event(TaskEventType.CREATED, forgedTaskId, "tenant-a")));
 
         // Give the (non-)write a moment, then assert it never lands.
         await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted(() ->
@@ -99,13 +99,9 @@ class TaskSearchIndexTest extends AbstractIntegrationTest {
         }
     }
 
-    private static TaskEvent event(TaskEventType type, Long taskId, String tenantId, String owner) {
+    private static TaskEvent event(TaskEventType type, Long taskId, String tenantId) {
         return TaskEvent.builder()
                 .taskId(taskId)
-                .title("buy milk")
-                .description("from the store")
-                .completed(false)
-                .owner(owner)
                 .tenantId(tenantId)
                 .eventType(type)
                 .timestamp("2026-07-05T10:00:00")

@@ -56,7 +56,7 @@ public class OutboxRelay {
             } catch (Exception ex) {
                 // Likely the broker is unreachable — stop this batch so we don't hold the row locks
                 // and connection through a timeout per row. Unpublished rows are retried next poll.
-                log.error("Failed to relay outbox row {} ({}): {}", row.getId(), row.getEventType(), ex.getMessage());
+                log.error("Failed to relay outbox row {} ({}): {}", row.getId(), row.getEventType(), ex.getClass().getName());
                 meterRegistry.counter("outbox.publish.failed.total", "type", row.getEventType()).increment();
                 break;
             }

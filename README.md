@@ -383,7 +383,8 @@ Tests use Testcontainers (PostgreSQL) and EmbeddedKafka — no external services
 `http://localhost:8080/swagger-ui/index.html`
 
 ### 📊 Kafka UI
-`http://localhost:8083`
+`http://localhost:8083` (admin/kafka-ui-dev) — local debugging only: bound to localhost, behind a login form,
+and read-only (threat #33). Task events carry ids only, so no task content is visible.
 
 ### 📈 Prometheus
 `http://localhost:9090`
@@ -655,9 +656,33 @@ Configurable in `application.properties`:
 
 ```properties
 spring.application.name=task-manager-api
-management.tracing.sampling.probability=1.0                                  # sample all in dev
+management.tracing.sampling.probability=${TRACING_SAMPLING_PROBABILITY:1.0}  # all in dev; Helm sets 0.1
 management.opentelemetry.tracing.export.otlp.endpoint=http://localhost:4318/v1/traces
 ```
+
+**No user content in logs or spans** (threat #35) — both live outside row-level security, so:
+- task events carry **ids only** (see Transactional Outbox below), and consumers log ids, never text;
+- SQL bind values, query logging, and Spring AI prompt/completion/query-response capture are off
+  (the defaults, pinned in `application.properties` so an upgrade can't turn them on);
+- `SensitiveObservationFilter` strips content-bearing span attributes — Spring AI's vector query text and
+  owner filter, plus any key whose name says it holds content (`prompt`, `completion`, `content`,
+  `text`, `messages`, `params`, also as `-`/camelCase segments; metadata like `content-type` is kept,
+  and metric tags are only stripped when exactly known) before any handler sees them;
+- `RedactingSpanExporter` wraps every span exporter so exceptions leave as their type only (no message,
+  stack trace or status description) — the tracer records errors on the span as they happen, before any
+  observation filter runs, so this is done at export;
+- consumers and the outbox relay log an exception's class, not its message (an Elasticsearch or provider
+  error can echo a document or prompt);
+- PostgreSQL's error detail (`Failing row contains (...)` quotes the row) is kept out of exception
+  messages and logs (PgJDBC `logServerErrorDetail=false`);
+- `PinnedCapturePropertiesTest` fails if a pinned capture switch is renamed by an upgrade (Spring Boot
+  silently ignores unknown keys);
+- HTTP spans record the path, not the query string, so search terms aren't captured;
+- deployments sample 10% of traces (Helm `config.tracingSamplingProbability`).
+
+`SensitiveDataLeakTest` pushes a task with unique secret text through create, update, search, the outbox
+relay and the consumers, plus a database constraint error, and fails if that text appears in the captured
+logs or any observation (key values or errors).
 
 **View traces:** Grafana → Explore → **Tempo** datasource → search (e.g. `{ name = "http post /api/v1/tasks" }`).
 Metrics stay on the Prometheus pipeline; only traces go to Tempo.
@@ -743,7 +768,21 @@ spring.ai.vectorstore.pgvector.initialize-schema=false   # the table + RLS come 
 ## 📤 Transactional Outbox
 
 Task events aren't sent to Kafka directly (a best-effort send can be lost if the broker is momentarily
-down — and here that would mean a task never gets embedded). Instead they use the **outbox pattern**:
+down — and here that would mean a task never gets embedded). Instead they use the **outbox pattern**.
+
+Events carry **ids only** — `taskId`, `tenantId`, `eventType`, `timestamp` — never the title, description
+or owner (threats #33, #35): they pass through the outbox, Kafka, the dead-letter topic and kafka-ui, none
+of which has row-level security. Consumers reload the task from the database (tenant-scoped) when they
+need its content, and `V16` stripped the text from events staged before. `task-events` and its
+dead-letter topic keep events for **7 days**, enforced on the topics at startup
+(`spring.kafka.admin.modify-topic-configs`), so events published before they became ids-only age out too.
+Segments roll daily so the 7 days isn't stretched by a week-long active segment. Failed events are
+dead-lettered to `task-events.DLT` with only the class names of the exception and its cause as headers (no
+message or stack trace); a record failing on the dead-letter topic itself is dropped rather than sent to an
+undeclared `.DLT.DLT`; and the DLT consumer logs ids, not the record. During a rolling upgrade, pods still on
+older code may stage text payloads after `V16` ran; the relay re-serializes every payload through the
+ids-only `TaskEvent`, so Kafka still only receives ids, and those outbox rows are pruned after 72h. (This Spring Kafka dead-letters to
+`<topic>-dlt` by default, which nothing consumed; `DeadLetterFlowTest` covers the real path.)
 
 ```
 TaskService.<create|update|delete>  (@Transactional)
