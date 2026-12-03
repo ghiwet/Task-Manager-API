@@ -1,0 +1,34 @@
+# Unit tests for the rate-limit alert (`promtool test rules`).
+rule_files:
+  - rate-limit.rules.yml
+evaluation_interval: 1m
+tests:
+  # Degraded for 10m: fires once it has lasted 5m, not before.
+  - interval: 1m
+    input_series:
+      - series: 'rate_limit_backend_degraded{job="task-manager-api", instance="app-1:8091"}'
+        values: '0 0 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RateLimiterDegraded
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: RateLimiterDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              job: task-manager-api
+              instance: app-1:8091
+            exp_annotations:
+              summary: "Rate limiting on per-instance fallback (app-1:8091)"
+              description: "Redis has been unusable for rate limiting for 5m: limits are per instance, not shared. Check Redis and the app's Redis credential (rate_limit_backend_error_total)."
+
+  # A brief blip (2m) never alerts.
+  - interval: 1m
+    input_series:
+      - series: 'rate_limit_backend_degraded{job="task-manager-api", instance="app-1:8091"}'
+        values: '0 1 1 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: RateLimiterDegraded
+        exp_alerts: []

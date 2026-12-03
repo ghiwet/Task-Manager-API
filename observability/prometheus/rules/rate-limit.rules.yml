@@ -1,0 +1,14 @@
+# Rate limiting (threat #15). When Redis can't be used (down, timing out, or refusing the app's
+# credential) RateLimitFilter falls back to per-instance in-memory buckets: never unlimited, but N
+# replicas then allow up to N times each limit. rate_limit_backend_degraded is 1 while that lasts.
+groups:
+  - name: rate_limit
+    rules:
+      - alert: RateLimiterDegraded
+        expr: max by (job, instance) (rate_limit_backend_degraded{job="task-manager-api"}) == 1
+        for: 5m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Rate limiting on per-instance fallback ({{ $labels.instance }})"
+          description: "Redis has been unusable for rate limiting for 5m: limits are per instance, not shared. Check Redis and the app's Redis credential (rate_limit_backend_error_total)."

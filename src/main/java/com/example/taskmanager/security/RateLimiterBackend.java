@@ -1,11 +1,15 @@
 package com.example.taskmanager.security;
 
+import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.BucketConfiguration;
 import io.github.bucket4j.ConsumptionProbe;
 import io.github.bucket4j.distributed.ExpirationAfterWriteStrategy;
 import io.github.bucket4j.redis.lettuce.cas.LettuceBasedProxyManager;
+import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
+import io.lettuce.core.SocketOptions;
+import io.lettuce.core.TimeoutOptions;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.codec.ByteArrayCodec;
 import io.lettuce.core.codec.RedisCodec;
@@ -17,14 +21,18 @@ import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Redis-backed Bucket4j buckets, so the rate limit is shared across all app replicas (the previous
  * in-memory map enforced the limit per instance — N replicas meant N× the intended limit).
  *
  * The Redis connection is established lazily and rebuilt on demand, so the app boots even when Redis
- * is down; callers treat a thrown exception as "backend unavailable" and fail open. Bucket keys carry
- * a TTL (refill window) so stale entries expire on their own — no cleanup job needed.
+ * is down. The connect and every command have a 1s timeout, commands are rejected while disconnected,
+ * and a request that finds another one connecting doesn't wait for it, so a hung or unreachable Redis
+ * throws quickly instead of blocking request threads; callers treat a thrown
+ * exception as "backend unavailable" and fall back to {@link LocalRateLimiter} (threat #15). Bucket
+ * keys carry a TTL (refill window) so stale entries expire on their own — no cleanup job needed.
  *
  * <p>The Redis address is read at first use, not at construction: this bean is created very early (via the
  * filter's servlet registration) on an embedded server, before late-registered properties such as a test
@@ -38,17 +46,30 @@ public class RateLimiterBackend {
     private final Environment environment;
     private volatile RedisClient redisClient;
     private volatile LettuceBasedProxyManager<String> proxyManager;
+    private volatile StatefulRedisConnection<String, byte[]> connection;
+    private final ReentrantLock connectLock = new ReentrantLock();
 
     public RateLimiterBackend(Environment environment) {
         this.environment = environment;
     }
 
-    /** Consumes one token for {@code key}; throws if Redis is unreachable (caller fails open). */
+    static final Duration COMMAND_TIMEOUT = Duration.ofSeconds(1);
+
+    /** The bucket shape for every rate limit, shared with {@link LocalRateLimiter} so both enforce the same. */
+    static Bandwidth perMinute(int tokensPerMinute) {
+        return Bandwidth.builder().capacity(tokensPerMinute).refillGreedy(tokensPerMinute, Duration.ofMinutes(1)).build();
+    }
+
+    /** Consumes one token for {@code key}; throws if Redis is unreachable or refuses the credential. */
     public ConsumptionProbe tryConsume(String key, int tokensPerMinute) {
-        BucketConfiguration configuration = BucketConfiguration.builder()
-                .addLimit(limit -> limit.capacity(tokensPerMinute).refillGreedy(tokensPerMinute, Duration.ofMinutes(1)))
-                .build();
+        BucketConfiguration configuration = BucketConfiguration.builder().addLimit(perMinute(tokensPerMinute)).build();
         return proxyManager().builder().build(key, configuration).tryConsumeAndReturnRemaining(1);
+    }
+
+    /** PING over the rate limiter's own connection, for the periodic health check; throws like tryConsume. */
+    public void probe() {
+        proxyManager();
+        connection.sync().ping();
     }
 
     private LettuceBasedProxyManager<String> proxyManager() {
@@ -56,19 +77,37 @@ public class RateLimiterBackend {
         if (local != null) {
             return local;
         }
-        synchronized (this) {
+        // Another thread is already connecting: don't queue behind its connect timeout; throwing lets
+        // the caller use the fallback limits right away.
+        if (!connectLock.tryLock()) {
+            throw new ConnectingException();
+        }
+        try {
             if (this.proxyManager == null) {
                 if (this.redisClient == null) {
-                    this.redisClient = RedisClient.create(redisUri());
+                    RedisClient client = RedisClient.create(redisUri());
+                    // Bucket4j waits on Lettuce futures with no timeout of its own. Lettuce's defaults already
+                    // time out commands after the URI's timeout; pinned here so that never rests on a
+                    // default, and commands are rejected (not queued) while disconnected.
+                    // The connect itself has its own timeout (default 10s), so bound it too.
+                    client.setOptions(ClientOptions.builder()
+                            .socketOptions(SocketOptions.builder().connectTimeout(COMMAND_TIMEOUT).build())
+                            .timeoutOptions(TimeoutOptions.enabled(COMMAND_TIMEOUT))
+                            .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+                            .build());
+                    this.redisClient = client;
                 }
-                StatefulRedisConnection<String, byte[]> connection =
+                StatefulRedisConnection<String, byte[]> connected =
                         redisClient.connect(RedisCodec.of(StringCodec.UTF8, ByteArrayCodec.INSTANCE));
-                this.proxyManager = LettuceBasedProxyManager.builderFor(connection)
+                this.connection = connected;
+                this.proxyManager = LettuceBasedProxyManager.builderFor(connected)
                         .withExpirationStrategy(ExpirationAfterWriteStrategy
                                 .basedOnTimeForRefillingBucketUpToMax(Duration.ofMinutes(1)))
                         .build();
             }
             return this.proxyManager;
+        } finally {
+            connectLock.unlock();
         }
     }
 
@@ -76,13 +115,13 @@ public class RateLimiterBackend {
         RedisURI.Builder uri = RedisURI.builder()
                 .withHost(environment.getProperty("spring.data.redis.host", "localhost"))
                 .withPort(environment.getProperty("spring.data.redis.port", Integer.class, 6379))
-                .withTimeout(Duration.ofSeconds(1)); // fast fail so a slow/down Redis adds no latency
+                .withTimeout(COMMAND_TIMEOUT); // connect and sync timeout
         String username = environment.getProperty("spring.data.redis.username", "");
         String password = environment.getProperty("spring.data.redis.password", "");
         if (password.isBlank()) {
             // Every deployed Redis requires auth (threat #28), so this means a missing secret: every
-            // call will fail with NOAUTH and the filter fails open.
-            log.warn("spring.data.redis.password is not set; rate limiting will fail open against an authenticated Redis");
+            // call will fail with NOAUTH and the filter runs on per-instance fallback limits.
+            log.warn("spring.data.redis.password is not set; rate limiting will use per-instance fallback limits against an authenticated Redis");
         } else {
             if (username.isBlank()) {
                 uri.withPassword(password.toCharArray());
@@ -91,6 +130,13 @@ public class RateLimiterBackend {
             }
         }
         return uri.build();
+    }
+
+    /** Another request is connecting; not a Redis failure, so callers fall back without degrading. */
+    static final class ConnectingException extends IllegalStateException {
+        ConnectingException() {
+            super("Redis connection for rate limiting is being established");
+        }
     }
 
     @PreDestroy

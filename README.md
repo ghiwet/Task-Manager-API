@@ -440,8 +440,26 @@ and a fixed `endpoint` group (`assistant`/`register`/`api`/`other`), never the r
 can't create a new metric series for every random path it requests.
 
 Buckets live in **Redis** (Bucket4j's Lettuce proxy manager), so the limit is **shared across replicas** —
-an in-memory map would let N pods each grant the full limit. If Redis is unavailable the filter **fails open**
-(logs and allows the request) rather than blocking traffic, and bucket TTLs replace any cleanup job.
+an in-memory map would let N pods each grant the full limit. Bucket TTLs replace any cleanup job.
+
+If Redis can't be used — down, timing out, or refusing the app's credential — the filter **falls back to
+per-instance in-memory buckets with the same limits** (threat #15) rather than failing open: callers still
+get `429`, and the costly assistant and registration endpoints keep their stricter buckets. It's weaker
+than the shared limit (N replicas allow up to N× each limit) but never unlimited, and the fallback map is
+capped so a flood of distinct callers can't exhaust memory: past the cap it drops the fullest buckets, so
+throttled callers stay throttled, and it's cleared once Redis is back. Registration has its own Redis
+bucket (Bucket4j fixes a bucket's limit when its key is created, so it can't share the 60/min one). The
+connect and every Redis command time out after 1s, commands are rejected while disconnected, and a request
+that finds another one connecting falls back instead of waiting, so a hung Redis never blocks request
+threads.
+After a failure Redis is skipped for 10s, then a single request retries it while the rest stay on the
+fallback, so an outage doesn't add a timeout to every request. Anonymous IPv6 callers are keyed by their
+/64, so rotating addresses within it doesn't buy fresh buckets. The `rate_limit_backend_degraded` gauge
+is `1` while in fallback (kept accurate without traffic by a 30s background `PING` on a second scheduler
+thread, so it never delays the outbox relay; each failure also
+counts in `rate_limit_backend_error_total`), and the `RateLimiterDegraded` alert
+(`observability/prometheus/rules/rate-limit.rules.yml`, ticket after 5m) makes sure it doesn't go
+unnoticed. CI's `alert-rules` job runs `promtool check` and `promtool test` on every rule file.
 
 Limits are configurable in `application.properties`:
 
@@ -525,8 +543,8 @@ cluster (threat #40). `BackingServiceAuthTest` covers the refusals and the role'
 
 > **Upgrade order:** images before 1.1.0 don't send the Redis ACL username from the rate limiter. Roll
 > out 1.1.0 or later (the Argo Application pins 1.1.1) **before** `terraform apply` secures the kind
-> cluster's Redis and Elasticsearch; applied first, rate limiting silently fails open until it is
-> running (the cache and search keep working, as `SPRING_DATA_REDIS_USERNAME`/`SPRING_ELASTICSEARCH_USERNAME`
+> cluster's Redis and Elasticsearch; applied first, rate limiting drops to per-instance limits
+> (and `RateLimiterDegraded` fires) until it is running (the cache and search keep working, as `SPRING_DATA_REDIS_USERNAME`/`SPRING_ELASTICSEARCH_USERNAME`
 > reach any image).
 
 ### 🔒 Security Headers
@@ -660,12 +678,12 @@ Two SLOs are defined on the API from Spring Boot's `http_server_requests` metric
 `observability/prometheus/rules/slo.rules.yml` holds Prometheus **recording rules** (the SLIs over
 5m/30m/1h/6h windows) and **multi-window, multi-burn-rate alerts**: a **page** on a fast burn (≥14.4×
 over 1h *and* 5m — ~2% of the 30-day budget in an hour) and a **ticket** on a slow burn (≥6× over 6h
-*and* 30m). The rules are unit-tested with `promtool test rules` (`*.test.yml`), so alert logic is
-verified without waiting for real traffic:
+*and* 30m). The rules are unit-tested with `promtool test rules` (`*.test.yml`, run by CI's `alert-rules`
+job), so alert logic is verified without waiting for real traffic:
 
 ```bash
 docker run --rm --entrypoint promtool -v "$PWD/observability/prometheus/rules:/rules" \
-  prom/prometheus:v3.4.1 test rules /rules/slo.rules.test.yml
+  prom/prometheus:v3.4.1 test rules /rules/slo.rules.test.yml /rules/rate-limit.rules.test.yml
 ```
 
 **Alertmanager** (`:9093`) routes by `severity` (page/ticket) with an inhibit rule so a fast-burn page

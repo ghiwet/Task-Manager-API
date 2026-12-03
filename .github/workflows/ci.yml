@@ -77,3 +77,17 @@ jobs:
 
       - name: Build # tsc -b type-checks app and tests, then vite build
         run: npm run build
+
+  alert-rules:
+    name: Alert rules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # promtool unit tests for every Prometheus rule file (SLO burn rates, RateLimiterDegraded),
+      # with the same Prometheus image as docker-compose.
+      - name: Test Prometheus rules
+        run: |
+          docker run --rm --entrypoint sh -v "$PWD/observability/prometheus/rules:/rules" \
+            prom/prometheus:v3.4.1 -c 'promtool check rules /rules/*.rules.yml && promtool test rules /rules/*.rules.test.yml'
