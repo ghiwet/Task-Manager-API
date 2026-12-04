@@ -189,7 +189,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private void markFailed(Exception ex) {
         meterRegistry.counter("rate.limit.backend.error.total").increment();
         if (degradedUntil.getAndSet(clock.millis() + RETRY_BACKEND_AFTER.toMillis()) == 0) {
-            log.warn("Rate limit backend unavailable ({}); falling back to per-instance limits", ex.getMessage());
+            // Class name only: exception messages are free text from Redis/Bucket4j (threat #35).
+            log.warn("Rate limit backend unavailable ({}); falling back to per-instance limits", ex.getClass().getName());
         }
     }
 

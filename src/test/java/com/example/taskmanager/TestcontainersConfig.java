@@ -18,6 +18,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @TestConfiguration(proxyBeanMethods = false)
@@ -139,16 +141,45 @@ public class TestcontainersConfig {
      * Testcontainers treats {@code repository:tag@digest} as a repository named {@code repository:tag},
      * which {@code DockerImageName.assertValid()} rejects.
      */
-    @SuppressWarnings("unchecked")
     public static String composeImage(String service) {
+        String image = composeImages().get(service);
+        if (image == null || !image.matches("[^@\\s]+:[^@\\s]+@sha256:[0-9a-f]{64}")) {
+            throw new IllegalStateException(service + " image in docker-compose.yml is not repository:tag@sha256:<digest>: " + image);
+        }
+        return digestOnly(image);
+    }
+
+    private static volatile Map<String, String> composeImages;
+
+    /**
+     * Every service's image as docker-compose.yml writes it, parsed once. The image constants above call
+     * this during class init, so a broken compose file fails that init (Java keeps the original exception
+     * as the cause of later NoClassDefFoundErrors).
+     */
+    public static Map<String, String> composeImages() {
+        Map<String, String> images = composeImages;
+        if (images == null) {
+            synchronized (TestcontainersConfig.class) {
+                if (composeImages == null) {
+                    composeImages = loadComposeImages();
+                }
+                images = composeImages;
+            }
+        }
+        return images;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, String> loadComposeImages() {
         try {
             Map<String, Object> compose = new Yaml().load(Files.readString(composeFile()));
-            Map<String, Object> svc = ((Map<String, Map<String, Object>>) compose.get("services")).get(service);
-            String image = String.valueOf(svc.get("image"));
-            if (!image.matches("[^@\\s]+:[^@\\s]+@sha256:[0-9a-f]{64}")) {
-                throw new IllegalStateException(service + " image in docker-compose.yml is not repository:tag@sha256:<digest>: " + image);
-            }
-            return digestOnly(image);
+            Map<String, String> images = new LinkedHashMap<>();
+            ((Map<String, Map<String, Object>>) compose.get("services")).forEach((name, svc) -> {
+                if (svc.get("image") != null) {
+                    images.put(name, svc.get("image").toString());
+                }
+            });
+            return Collections.unmodifiableMap(images);
         } catch (IOException e) {
             throw new IllegalStateException("can't read docker-compose.yml for the test images", e);
         }

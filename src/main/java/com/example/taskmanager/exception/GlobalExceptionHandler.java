@@ -72,7 +72,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(PasswordChangeUnavailableException.class)
     public ProblemDetail handlePasswordChangeUnavailable(PasswordChangeUnavailableException ex) {
-        log.warn("Password change refused: attempt limiter unavailable ({})", ex.getCause().getMessage());
+        log.warn("Password change refused: attempt limiter unavailable ({})", ex.getCause().getClass().getName());
         meterRegistry.counter("http.errors.total", "type", "PasswordChangeUnavailableException", "status", "503").increment();
         return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
     }

@@ -61,7 +61,7 @@ public class PasswordChangeAttemptLimiter {
         try {
             redis.delete(KEY_PREFIX + username);
         } catch (DataAccessException ex) {
-            log.warn("Could not reset password-change attempts for {} ({})", username, ex.getMessage());
+            log.warn("Could not reset password-change attempts for {} ({})", username, ex.getClass().getName());
         }
     }
 

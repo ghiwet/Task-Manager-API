@@ -49,11 +49,6 @@ public final class RedactingSpanExporter implements SpanExporter {
             }
 
             @Override
-            public int getTotalRecordedEvents() {
-                return events.size();
-            }
-
-            @Override
             public StatusData getStatus() {
                 return status;
             }
@@ -66,7 +61,8 @@ public final class RedactingSpanExporter implements SpanExporter {
         }
         String type = event.getAttributes().get(EXCEPTION_TYPE);
         Attributes kept = type != null ? Attributes.of(EXCEPTION_TYPE, type) : Attributes.empty();
-        return EventData.create(event.getEpochNanos(), event.getName(), kept);
+        // The original total, so the backend still sees that attributes were dropped.
+        return EventData.create(event.getEpochNanos(), event.getName(), kept, event.getTotalAttributeCount());
     }
 
     @Override

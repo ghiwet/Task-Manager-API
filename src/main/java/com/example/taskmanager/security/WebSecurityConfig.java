@@ -270,6 +270,8 @@ public class WebSecurityConfig {
         boolean exact = host != null
                 && ("https".equals(scheme) || ("http".equals(scheme) && LOOPBACK_HOSTS.contains(host)))
                 && (port == -1 || (port > 0 && port <= 65535))
+                // Browsers omit the scheme's default port from Origin, so ":443"/":80" would never match.
+                && !("https".equals(scheme) && port == 443) && !("http".equals(scheme) && port == 80)
                 && origin.equals(origin.toLowerCase(Locale.ROOT))
                 // Browsers send exactly this form, so it also rules out a path, query, user info or "host:".
                 && origin.equals(scheme + "://" + host + (port == -1 ? "" : ":" + port));

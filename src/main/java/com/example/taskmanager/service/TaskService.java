@@ -179,7 +179,8 @@ public class TaskService {
                 cache.evict(key);
             }
         } catch (RuntimeException e) {
-            log.warn("Failed to evict task cache entry {}; it expires with the TTL", key, e);
+            // Ids (the key) but no exception message: messages are free text from Redis (threat #35).
+            log.warn("Failed to evict task cache entry {} ({}); it expires with the TTL", key, e.getClass().getName());
         }
     }
 

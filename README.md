@@ -474,7 +474,8 @@ existing Keycloak needs the same re-import as above.
 never cookies), methods `GET/POST/PUT/DELETE`, headers `Authorization` and `Content-Type`. Each origin must
 be an exact, lower-case `https://host[:port]` (plain `http` only for `localhost`, `127.0.0.1` or `[::1]`,
 since anyone who can inject into a plain-http page could use the API with its tokens) — `*`, a pattern
-like `https://*.example.com`, a path, user info, a bad port or `null` fails startup, so a deployment
+like `https://*.example.com`, a path, user info, a bad port, the scheme's default port (browsers omit
+`:443`/`:80` from `Origin`, so it would never match) or `null` fails startup, so a deployment
 can't open the API to every site by configuration. `CorsConfigTest` (preflights
 for allowed and refused origins, methods and headers, `null` and look-alike origins) and
 `CorsOriginValidationTest` cover it.
@@ -499,8 +500,11 @@ If Redis can't be used — down, timing out, or refusing the app's credential �
 per-instance in-memory buckets with the same limits** (threat #15) rather than failing open: callers still
 get `429`, and the costly assistant and registration endpoints keep their stricter buckets. It's weaker
 than the shared limit (N replicas allow up to N× each limit) but never unlimited, and the fallback map is
-capped so a flood of distinct callers can't exhaust memory: past the cap it drops the fullest buckets, so
-throttled callers stay throttled, and it's cleared once Redis is back. Registration has its own Redis
+capped so a flood of distinct callers can't exhaust memory: past the cap it drops the fullest buckets down to
+a tenth under it (picked with a bounded heap by one request while the others carry on without waiting, up
+to a hard limit a tenth over the cap where new keys wait for the trim), so throttled callers stay
+throttled, and it's cleared once Redis is back. The fallback warning names the exception class only (a
+Redis error can quote a key like `user:<name>`). Registration has its own Redis
 bucket (Bucket4j fixes a bucket's limit when its key is created, so it can't share the 60/min one). The
 connect and every Redis command time out after 1s, commands are rejected while disconnected, and a request
 that finds another one connecting falls back instead of waiting, so a hung Redis never blocks request
@@ -825,7 +829,8 @@ down — and here that would mean a task never gets embedded). Instead they use 
 Events carry **ids only** — `taskId`, `tenantId`, `eventType`, `timestamp` — never the title, description
 or owner (threats #33, #35): they pass through the outbox, Kafka, the dead-letter topic and kafka-ui, none
 of which has row-level security. Consumers reload the task from the database (tenant-scoped) when they
-need its content, and `V16` stripped the text from events staged before. `task-events` and its
+need its content, and `V16` stripped the text from events staged before (deleting V15's leftover
+`__unresolved__` rows first: V15's `NOT VALID` CHECK rejects updating them). `task-events` and its
 dead-letter topic keep events for **7 days**, enforced on the topics at startup
 (`spring.kafka.admin.modify-topic-configs`), so events published before they became ids-only age out too.
 Segments roll daily so the 7 days isn't stretched by a week-long active segment. Failed events are

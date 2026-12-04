@@ -8,7 +8,6 @@ import org.yaml.snakeyaml.Yaml;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -177,19 +176,7 @@ class ImagePinningTest {
         assertThat(image).as(where).doesNotContain(":latest@");
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, String> composeImages() {
-        try {
-            Map<String, Object> compose = new Yaml().load(Files.readString(Path.of("docker-compose.yml")));
-            Map<String, String> images = new LinkedHashMap<>();
-            ((Map<String, Map<String, Object>>) compose.get("services")).forEach((name, service) -> {
-                if (service.get("image") != null) {
-                    images.put(name, service.get("image").toString());
-                }
-            });
-            return images;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        return TestcontainersConfig.composeImages();
     }
 }

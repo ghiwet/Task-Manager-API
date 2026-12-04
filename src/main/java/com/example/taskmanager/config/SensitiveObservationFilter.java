@@ -8,7 +8,9 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -47,18 +49,49 @@ public class SensitiveObservationFilter implements ObservationFilter {
     // "content-type", "content.length", "text.encoding": metadata about content, not content.
     private static final Pattern CONTENT_METADATA = Pattern.compile("type|length|encoding|size|count");
 
+    // Key names come from instrumentation, so there are few. Keys with digits or brackets (indexed names
+    // like "params[3]") aren't cached, so they can't churn it; past the cap the cache starts over, so the
+    // keys in current use are cached again rather than never.
+    static final int MAX_CACHED_KEYS = 1024;
+    private static final Pattern INDEXED = Pattern.compile("[0-9\\[\\]]");
+    private final Map<String, Boolean> decisions = new ConcurrentHashMap<>();
+
     @Override
     public Observation.Context map(Observation.Context context) {
         // Content is high-cardinality by nature. Low-cardinality keys become metric tags, so only the exact
         // known keys are removed there; the name rule could otherwise drop tags like "content.type".
-        removeSensitive(context.getHighCardinalityKeyValues(), SensitiveObservationFilter::isSensitive,
+        removeSensitive(context.getHighCardinalityKeyValues(), this::isSensitive,
                 context::removeHighCardinalityKeyValue);
         removeSensitive(context.getLowCardinalityKeyValues(), SENSITIVE_KEYS::contains,
                 context::removeLowCardinalityKeyValue);
         return context;
     }
 
-    static boolean isSensitive(String key) {
+    boolean isSensitive(String key) {
+        Boolean cached = decisions.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        boolean sensitive = classify(key);
+        if (INDEXED.matcher(key).find()) {
+            return sensitive;
+        }
+        if (decisions.size() >= MAX_CACHED_KEYS) {
+            decisions.clear(); // racing threads may each add one before this; it's a cap, not exact
+        }
+        decisions.putIfAbsent(key, sensitive);
+        return sensitive;
+    }
+
+    int cachedKeys() {
+        return decisions.size();
+    }
+
+    boolean isCached(String key) {
+        return decisions.containsKey(key);
+    }
+
+    static boolean classify(String key) {
         if (SENSITIVE_KEYS.contains(key)) {
             return true;
         }

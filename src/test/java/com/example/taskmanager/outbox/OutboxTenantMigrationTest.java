@@ -22,7 +22,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Rows staged before V14 get their tenant from the payload (every TaskEvent has carried one since the
  * outbox existed), and a database already on V14 upgrades through V15: relay mode is gone, the relay
  * functions exist, no row is dropped, and new rows can't use the unresolved-tenant sentinel (threat
- * #21 / #52); older sentinel rows are kept but marked published, since no consumer can apply them.
+ * #21 / #52); older sentinel rows are kept but marked published, since no consumer can apply them, and
+ * V16 then deletes them (its UPDATE couldn't touch them under V15's CHECK).
  */
 class OutboxTenantMigrationTest {
 
@@ -58,11 +59,12 @@ class OutboxTenantMigrationTest {
         try (Connection c = connect(); Statement s = c.createStatement()) {
             s.execute(stage("CREATED", "1", "{\"tenantId\":\"tenant-a\"}"));
             s.execute(stage("DELETED", "2", "{\"tenantId\":\"tenant-b\"}"));
-            s.execute(stage("LEGACY", "3", "{\"tenantId\":\"__unresolved__\"}"));
+            // With text, as rows staged before ids-only events had: V16's UPDATE would hit V15's CHECK on it.
+            s.execute(stage("LEGACY", "3", "{\"tenantId\":\"__unresolved__\",\"title\":\"orphan plan\"}"));
         }
 
         migrateTo("14");
-        migrateTo("latest");
+        migrateTo("15");
 
         Map<String, String> tenants = new HashMap<>();
         try (Connection c = connect(); Statement s = c.createStatement();
@@ -87,6 +89,13 @@ class OutboxTenantMigrationTest {
                     + "VALUES ('task', '4', 'NEW', 'task-events', '{}', '__unresolved__')"))
                     .isInstanceOf(SQLException.class)
                     .hasMessageContaining("chk_outbox_tenant_resolved");
+        }
+
+        migrateTo("latest");
+        try (Connection c = connect(); Statement s = c.createStatement()) {
+            assertThat(count(s, "SELECT count(*) FROM outbox WHERE event_type = 'LEGACY'")).as("V16 deletes sentinel rows").isZero();
+            assertThat(count(s, "SELECT count(*) FROM outbox WHERE event_type <> 'LEGACY' AND published_at IS NULL"))
+                    .as("real events untouched and still pending").isEqualTo(2);
         }
     }
 

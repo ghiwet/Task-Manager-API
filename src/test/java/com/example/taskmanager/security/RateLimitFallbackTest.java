@@ -7,6 +7,9 @@ import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.TestingAuthenticationToken;
@@ -16,8 +19,14 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -36,6 +45,7 @@ import static org.mockito.Mockito.when;
  * degraded state on a gauge (kept accurate by a periodic check and immune to racing requests), and
  * retries a failing Redis with one request at a time rather than every request.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class RateLimitFallbackTest {
 
     private final RateLimiterBackend backend = mock(RateLimiterBackend.class);
@@ -68,6 +78,18 @@ class RateLimitFallbackTest {
         }
         assertThat(call("GET", "/api/v1/tasks")).as("6th request over the 5/min limit").isEqualTo(429);
         assertThat(degraded()).isEqualTo(1.0);
+    }
+
+    // Threat #35: a Redis error can quote the key (user:<name>); the warning names the exception class only.
+    @Test
+    void fallbackWarningDoesNotEchoTheBackendError(CapturedOutput output) throws Exception {
+        reset(backend);
+        when(backend.tryConsume(anyString(), anyInt()))
+                .thenThrow(new IllegalStateException("ERR key user:dave-LEAKCHECK not reachable"));
+        signIn("dave");
+        assertThat(call("GET", "/api/v1/tasks")).isEqualTo(200);
+        assertThat(output.getAll()).contains("falling back to per-instance limits")
+                .contains(IllegalStateException.class.getName()).doesNotContain("LEAKCHECK");
     }
 
     @Test
@@ -149,6 +171,105 @@ class RateLimitFallbackTest {
             limiter.tryConsume("ip:10.0." + i, 20);
         }
         assertThat(limiter.size()).isLessThanOrEqualTo(LocalRateLimiter.MAX_BUCKETS);
+    }
+
+    // Concurrent floods of new keys: the map never passes the hard limit (cap + a tenth), and a throttled
+    // caller stays throttled.
+    @Test
+    void concurrentFloodStaysBoundedAndKeepsThrottledBuckets() throws Exception {
+        LocalRateLimiter limiter = new LocalRateLimiter();
+        limiter.tryConsume("ip:victim", 1);
+        int threads = 16;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<?>> runs = new ArrayList<>();
+            for (int t = 0; t < threads; t++) {
+                int id = t;
+                runs.add(pool.submit(() -> {
+                    for (int i = 0; i < LocalRateLimiter.MAX_BUCKETS; i++) {
+                        limiter.tryConsume("ip:flood-" + id + "-" + i, 20);
+                    }
+                }));
+            }
+            for (Future<?> run : runs) {
+                run.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(limiter.size()).isLessThanOrEqualTo(LocalRateLimiter.HARD_LIMIT + threads);
+        assertThat(limiter.tryConsume("ip:victim", 1).isConsumed()).as("still throttled").isFalse();
+    }
+
+    // A trim that can't keep up (simulated by holding its lock) lets the map pass the cap only up to the
+    // hard limit; there new keys wait for the trim instead of growing the map further.
+    @Test
+    void newKeysWaitAtTheHardLimitWhileATrimRuns() throws Exception {
+        ReentrantLock trimLock = new ReentrantLock();
+        LocalRateLimiter limiter = new LocalRateLimiter(trimLock);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread trimmer = new Thread(() -> {
+            trimLock.lock();
+            try {
+                locked.countDown();
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                trimLock.unlock();
+            }
+        });
+        trimmer.start();
+        locked.await();
+        Thread flood = new Thread(() -> {
+            for (int i = 0; i < LocalRateLimiter.HARD_LIMIT * 2; i++) {
+                limiter.tryConsume("ip:flood-" + i, 20);
+            }
+        });
+        flood.start();
+        flood.join(5_000);
+        try {
+            assertThat(flood.isAlive()).as("waits at the hard limit").isTrue();
+            assertThat(limiter.size()).isEqualTo(LocalRateLimiter.HARD_LIMIT);
+        } finally {
+            release.countDown();
+            flood.join(30_000);
+            trimmer.join();
+        }
+        assertThat(limiter.size()).isLessThanOrEqualTo(LocalRateLimiter.HARD_LIMIT);
+    }
+
+    // A trim goes down to a tenth under the cap even after an overshoot, so the next one isn't one key away.
+    @Test
+    void trimLeavesHeadroomAfterAnOvershoot() throws Exception {
+        ReentrantLock trimLock = new ReentrantLock();
+        LocalRateLimiter limiter = new LocalRateLimiter(trimLock);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread trimmer = new Thread(() -> {
+            trimLock.lock();
+            try {
+                locked.countDown();
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                trimLock.unlock();
+            }
+        });
+        trimmer.start();
+        locked.await();
+        // While "a trim runs", the map overshoots to just under the hard limit without anyone waiting.
+        for (int i = 0; i < LocalRateLimiter.HARD_LIMIT - 1; i++) {
+            limiter.tryConsume("ip:a-" + i, 20);
+        }
+        assertThat(limiter.size()).isEqualTo(LocalRateLimiter.HARD_LIMIT - 1);
+        release.countDown();
+        trimmer.join();
+
+        limiter.tryConsume("ip:next", 20); // the next new key trims
+        assertThat(limiter.size()).isLessThanOrEqualTo(LocalRateLimiter.MAX_BUCKETS - LocalRateLimiter.MAX_BUCKETS / 10 + 1);
     }
 
     // A success that started before another request's failure must not clear the degraded state.
