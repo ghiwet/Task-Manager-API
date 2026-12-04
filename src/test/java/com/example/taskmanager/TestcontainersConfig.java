@@ -12,14 +12,20 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
+import org.yaml.snakeyaml.Yaml;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
 
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfig {
 
     // pgvector image (PG18 + the vector extension) so the V6 migration's CREATE EXTENSION works.
     public static final DockerImageName POSTGRES_IMAGE =
-            DockerImageName.parse("pgvector/pgvector:pg18").asCompatibleSubstituteFor("postgres");
+            DockerImageName.parse(composeImage("postgres")).asCompatibleSubstituteFor("postgres");
 
     @Bean
     @ServiceConnection
@@ -59,7 +65,8 @@ public class TestcontainersConfig {
     public static final String REDIS_PASSWORD = "test-redis-password";
     public static final String ES_APP_USER = "taskmanager-app";
     public static final String ES_APP_PASSWORD = "test-es-app-password";
-    public static final String ES_IMAGE = "docker.elastic.co/elasticsearch/elasticsearch:9.4.2";
+    public static final String ES_IMAGE = composeImage("elasticsearch");
+    public static final String REDIS_IMAGE = composeImage("redis");
 
     /**
      * Redis started the way docker-compose and the kind cluster start it, through the same
@@ -67,7 +74,7 @@ public class TestcontainersConfig {
      * the dangerous commands. Unauthenticated clients get NOAUTH.
      */
     public static GenericContainer<?> securedRedis() {
-        return new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
+        return new GenericContainer<>(DockerImageName.parse(REDIS_IMAGE))
                 .withEnv("REDIS_PASSWORD", REDIS_PASSWORD)
                 .withCopyFileToContainer(MountableFile.forHostPath("redis/start-with-acl.sh", 0755),
                         "/usr/local/bin/start-with-acl.sh")
@@ -124,5 +131,46 @@ public class TestcontainersConfig {
         registry.add("spring.elasticsearch.uris", () -> elasticsearchUrl(elasticsearch));
         registry.add("spring.elasticsearch.username", () -> ES_APP_USER);
         registry.add("spring.elasticsearch.password", () -> ES_APP_PASSWORD);
+    }
+
+    /**
+     * The image docker-compose.yml pins for a service (threat #48: compose is the one source of image pins,
+     * kept current by Dependabot; Terraform reads it too). Returned as {@code repository@sha256:...}:
+     * Testcontainers treats {@code repository:tag@digest} as a repository named {@code repository:tag},
+     * which {@code DockerImageName.assertValid()} rejects.
+     */
+    @SuppressWarnings("unchecked")
+    public static String composeImage(String service) {
+        try {
+            Map<String, Object> compose = new Yaml().load(Files.readString(composeFile()));
+            Map<String, Object> svc = ((Map<String, Map<String, Object>>) compose.get("services")).get(service);
+            String image = String.valueOf(svc.get("image"));
+            if (!image.matches("[^@\\s]+:[^@\\s]+@sha256:[0-9a-f]{64}")) {
+                throw new IllegalStateException(service + " image in docker-compose.yml is not repository:tag@sha256:<digest>: " + image);
+            }
+            return digestOnly(image);
+        } catch (IOException e) {
+            throw new IllegalStateException("can't read docker-compose.yml for the test images", e);
+        }
+    }
+
+    /** {@code [registry[:port]/]name:tag@sha256:...} to {@code [registry[:port]/]name@sha256:...}. */
+    public static String digestOnly(String image) {
+        int at = image.indexOf('@');
+        String name = image.substring(0, at);
+        int tag = name.lastIndexOf(':');
+        return (tag > name.lastIndexOf('/') ? name.substring(0, tag) : name) + image.substring(at);
+    }
+
+    // Maven's basedir, else the working directory or the nearest parent holding docker-compose.yml (IDE runs).
+    private static Path composeFile() {
+        String basedir = System.getProperty("basedir");
+        Path dir = (basedir != null ? Path.of(basedir) : Path.of("")).toAbsolutePath();
+        for (Path d = dir; d != null; d = d.getParent()) {
+            if (Files.isRegularFile(d.resolve("docker-compose.yml"))) {
+                return d.resolve("docker-compose.yml");
+            }
+        }
+        throw new IllegalStateException("docker-compose.yml not found from " + dir + " (it pins the test images)");
     }
 }

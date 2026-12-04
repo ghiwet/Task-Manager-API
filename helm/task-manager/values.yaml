@@ -4,6 +4,9 @@ image:
   repository: ghcr.io/ghiwet/task-manager-api
   # Defaults to the chart appVersion when empty.
   tag: ""
+  # sha256:<64 hex> from the release (release notes / cosign). When set, pods run exactly that image
+  # (repository:tag@digest): a re-pushed tag can't change it (threat #48). The GitOps Application sets it.
+  digest: ""
   pullPolicy: IfNotPresent
 
 # For a private GHCR package, reference a pull secret here, e.g. [{ name: ghcr-creds }].

@@ -4,8 +4,9 @@ variable "namespace" {
 }
 
 variable "postgres_image" {
-  type    = string
-  default = "pgvector/pgvector:pg18"
+  description = "Override for the image; null uses docker-compose.yml's pin for the postgres service."
+  type        = string
+  default     = null
 }
 
 variable "postgres_db" {
@@ -71,25 +72,34 @@ variable "elasticsearch_config_dir" {
 }
 
 variable "redis_image" {
-  type    = string
-  default = "redis:7-alpine"
+  description = "Override for the image; null uses docker-compose.yml's pin for the redis service."
+  type        = string
+  default     = null
 }
 
 variable "kafka_image" {
-  # Must stay 4.3.0+ to match the SASL/KRaft setup in this module's init_container, and
-  # docker-compose.yml's pin.
-  type    = string
-  default = "apache/kafka:4.3.0"
+  description = "Override for the image; null uses docker-compose.yml's pin for the kafka service."
+  type        = string
+  default     = null
 }
 
 variable "keycloak_image" {
-  type    = string
-  default = "quay.io/keycloak/keycloak:24.0.3"
+  description = "Override for the image; null uses docker-compose.yml's pin for the keycloak service."
+  type        = string
+  default     = null
 }
 
 variable "elasticsearch_image" {
-  type    = string
-  default = "docker.elastic.co/elasticsearch/elasticsearch:9.4.2"
+  description = "Override for the image; null uses docker-compose.yml's pin for the elasticsearch service."
+  type        = string
+  default     = null
+}
+
+variable "compose_file" {
+  # Threat #48: docker-compose.yml is the single source of image pins (repository:tag@digest), which
+  # Dependabot keeps current; this module, the tests and local dev all run the same bytes.
+  description = "Path to docker-compose.yml, whose service images are the default pins."
+  type        = string
 }
 
 variable "realm_export_path" {

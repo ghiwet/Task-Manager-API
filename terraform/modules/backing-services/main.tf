@@ -8,6 +8,15 @@ terraform {
 }
 
 locals {
+  compose_images = { for name, svc in yamldecode(file(var.compose_file)).services : name => try(svc.image, null) }
+  images = {
+    postgres      = coalesce(var.postgres_image, local.compose_images["postgres"])
+    redis         = coalesce(var.redis_image, local.compose_images["redis"])
+    kafka         = coalesce(var.kafka_image, local.compose_images["kafka"])
+    keycloak      = coalesce(var.keycloak_image, local.compose_images["keycloak"])
+    elasticsearch = coalesce(var.elasticsearch_image, local.compose_images["elasticsearch"])
+  }
+
   postgres      = { app = "postgres" }
   redis         = { app = "redis" }
   kafka         = { app = "kafka" }
@@ -77,7 +86,7 @@ resource "kubernetes_deployment" "postgres" {
       spec {
         container {
           name  = "postgres"
-          image = var.postgres_image
+          image = local.images.postgres
           env {
             name  = "POSTGRES_DB"
             value = var.postgres_db
@@ -173,7 +182,7 @@ resource "kubernetes_deployment" "redis" {
         }
         container {
           name    = "redis"
-          image   = var.redis_image
+          image   = local.images.redis
           command = ["/usr/local/bin/start-with-acl.sh"]
           env {
             name = "REDIS_PASSWORD"
@@ -278,7 +287,7 @@ resource "kubernetes_deployment" "elasticsearch" {
         }
         container {
           name  = "elasticsearch"
-          image = var.elasticsearch_image
+          image = local.images.elasticsearch
           args  = ["/usr/local/bin/start-with-app-user.sh"]
           env {
             name  = "discovery.type"
@@ -414,7 +423,7 @@ resource "kubernetes_deployment" "kafka" {
         # has to serve an unauthenticated listener to bootstrap them.
         init_container {
           name    = "kafka-init"
-          image   = var.kafka_image
+          image   = local.images.kafka
           command = ["/bin/sh", "-c"]
           args = [<<-EOT
             set -e
@@ -469,7 +478,7 @@ resource "kubernetes_deployment" "kafka" {
 
         container {
           name  = "kafka"
-          image = var.kafka_image
+          image = local.images.kafka
           port { container_port = 9092 }
           dynamic "env" {
             for_each = local.kafka_common_env
@@ -532,7 +541,7 @@ resource "kubernetes_deployment" "keycloak" {
       spec {
         container {
           name  = "keycloak"
-          image = var.keycloak_image
+          image = local.images.keycloak
           args  = ["start-dev", "--import-realm"]
           env {
             name  = "KEYCLOAK_ADMIN"

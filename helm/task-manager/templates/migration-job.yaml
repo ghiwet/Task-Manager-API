@@ -8,9 +8,13 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  # Per image tag and secrets.revision: a new tag or a bumped revision is a new Job, so Flyway re-runs
-  # (R__app_rls_password applies a rotated password).
-  name: {{ printf "%s-migrate-%s-r%s" (include "task-manager.fullname" .) (.Values.image.tag | default .Chart.AppVersion | replace "." "-" | trunc 20 | trimSuffix "-") (toString .Values.secrets.revision) | trunc 63 | trimSuffix "-" }}
+  # Per image tag, digest and secrets.revision: any of them changing is a new Job, so Flyway re-runs
+  # (R__app_rls_password applies a rotated password) and a Job's immutable pod template is never patched.
+  # Only the prefix is truncated, so the -r<revision> suffix always survives the 63-character limit.
+  {{- $suffix := printf "-r%s" (toString .Values.secrets.revision) }}
+  {{- $digest := .Values.image.digest | default "" | trimPrefix "sha256:" | trunc 8 }}
+  {{- $prefix := printf "%s-migrate-%s%s" (include "task-manager.fullname" .) (.Values.image.tag | default .Chart.AppVersion | replace "." "-" | trunc 20 | trimSuffix "-") (ternary (printf "-%s" $digest) "" (ne $digest "")) }}
+  name: {{ printf "%s%s" ($prefix | trunc (sub 63 (len $suffix) | int) | trimSuffix "-") $suffix }}
   labels:
     {{- include "task-manager.labels" . | nindent 4 }}
   annotations:
@@ -31,7 +35,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: migrate
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          image: {{ include "task-manager.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           envFrom:
             - configMapRef:

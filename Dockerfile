@@ -1,5 +1,5 @@
-# Use official OpenJDK image as base
-FROM eclipse-temurin:25-jdk
+# Temurin JDK base, pinned by digest (threat #48); Dependabot bumps tag and digest together.
+FROM eclipse-temurin:25.0.5.1_2-jdk@sha256:eb239215d8ac266fa3bee3a79b24274dcfb53ce7e762d24d2147685435b1aaec
 
 # Set working directory inside container
 WORKDIR /app

@@ -19,7 +19,9 @@ spec:
       path: argocd/secrets
     # The application itself, via its Helm chart. `secrets.create=false` renders no plaintext Secret;
     # the Secret comes from the SealedSecret above. The chart defaults already point config at the
-    # in-cluster backing services, so only the image tag is pinned (bump it to release a version).
+    # in-cluster backing services, so only the image is pinned (bump it to release a version). From the
+    # next release on, also set image.digest to the cosign-signed digest in its release notes (threat
+    # #48); 1.1.1 is amd64-only and predates the unreleased fixes, so it isn't pinned by digest.
     - repoURL: https://github.com/ghiwet/Task-Manager-API
       targetRevision: main
       path: helm/task-manager

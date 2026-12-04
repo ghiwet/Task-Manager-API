@@ -35,7 +35,7 @@ x-kafka-common-env: &kafka-common-env
 
 services:
   postgres:
-    image: pgvector/pgvector:pg18
+    image: pgvector/pgvector:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
     container_name: taskmanager_postgres
     restart: always
     environment:
@@ -51,7 +51,7 @@ services:
   # (taskmanager-app) may run everything but the dangerous commands. In-container: `redis-cli --user
   # taskmanager-app ...` (REDISCLI_AUTH holds the password). Dev value, matching config/.
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: taskmanager_redis
     restart: always
     environment:
@@ -67,7 +67,7 @@ services:
   # created at startup by elasticsearch/start-with-app-user.sh with the role in roles.yml. The
   # built-in "elastic" superuser has no password. Plain HTTP (threat #40). Dev value, matching config/.
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.4.2
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.4.2@sha256:be5f49784ff5ec8a5b5d7ba17f944d9d6b10c067f596ee93e6b6cb82d2dd874c
     container_name: taskmanager_elasticsearch
     restart: always
     command: ["/usr/local/bin/start-with-app-user.sh"]
@@ -85,14 +85,14 @@ services:
       - "9200:9200"
 
   adminer:
-    image: adminer
+    image: adminer:6.3.1@sha256:7fee0b5a0992f5641b47d4dc788468dbf044fd0487a57500b349f135dbd65886
     container_name: taskmanager_adminer
     restart: always
     ports:
       - "8081:8080"
 
   keycloak:
-    image: quay.io/keycloak/keycloak:24.0.3
+    image: quay.io/keycloak/keycloak:24.0.3@sha256:4d6f22991266b4c4b0b1924f5f91a4e6197e33100e5eac504a490ae78495c7e0
     container_name: keycloak
     command:
       - start-dev
@@ -113,7 +113,7 @@ services:
   # at format time means the broker never has to serve traffic unauthenticated. Shares kafka_data
   # with the kafka service, which detects storage is already formatted and skips its own format step.
   kafka-init:
-    image: apache/kafka:4.3.0
+    image: apache/kafka:4.3.0@sha256:0be4c9eb3565733612d2836d65636fd611a219ebcf5b4162e5ac259ea0ecb907
     container_name: taskmanager_kafka_init
     environment:
       <<: *kafka-common-env
@@ -150,7 +150,7 @@ services:
           --add-scram 'SCRAM-SHA-512=[name=kafka-ui,password=kafka-ui-secret]'
 
   kafka:
-    image: apache/kafka:4.3.0
+    image: apache/kafka:4.3.0@sha256:0be4c9eb3565733612d2836d65636fd611a219ebcf5b4162e5ac259ea0ecb907
     container_name: taskmanager_kafka
     hostname: kafka
     restart: always
@@ -169,7 +169,7 @@ services:
   # the UI's write actions; its Kafka account is still a super user. Events carry ids only, so messages
   # show no task content.
   kafka-ui:
-    image: provectuslabs/kafka-ui:v0.7.2
+    image: provectuslabs/kafka-ui:v0.7.2@sha256:8f2ff02d64b0a7a2b71b6b3b3148b85f66d00ec20ad40c30bdcd415d46d31818
     container_name: taskmanager_kafka_ui
     restart: always
     depends_on:
@@ -188,7 +188,7 @@ services:
       - "127.0.0.1:8083:8080"
 
   prometheus:
-    image: prom/prometheus:v3.4.1
+    image: prom/prometheus:v3.4.1@sha256:9abc6cf6aea7710d163dbb28d8eeb7dc5baef01e38fa4cd146a406dd9f07f70d
     container_name: taskmanager_prometheus
     restart: always
     ports:
@@ -203,7 +203,7 @@ services:
       - alertmanager
 
   alertmanager:
-    image: prom/alertmanager:v0.28.1
+    image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
     container_name: taskmanager_alertmanager
     restart: always
     ports:
@@ -213,7 +213,7 @@ services:
       - alertmanager_data:/alertmanager
 
   tempo:
-    image: grafana/tempo:2.10.7
+    image: grafana/tempo:2.10.7@sha256:032b3acb51ed02c4b801473d54bb63e9e9f13738d215126d9843c30283794f4b
     container_name: taskmanager_tempo
     restart: always
     command: ["-config.file=/etc/tempo.yaml"]
@@ -226,7 +226,7 @@ services:
       - tempo_data:/var/tempo
 
   grafana:
-    image: grafana/grafana:12.1.0
+    image: grafana/grafana:12.1.0@sha256:6ac590e7cabc2fbe8d7b8fc1ce9c9f0582177b334e0df9c927ebd9670469440f
     container_name: taskmanager_grafana
     restart: always
     ports:

@@ -53,6 +53,7 @@ module "backing_services" {
   source             = "./modules/backing-services"
   namespace          = kubernetes_namespace.app.metadata[0].name
   realm_export_path  = "${path.root}/../keycloak/realm-export.json"
+  compose_file       = "${path.root}/../docker-compose.yml"
   postgres_password  = var.postgres_owner_password
   kafka_app_password = var.kafka_app_password
 

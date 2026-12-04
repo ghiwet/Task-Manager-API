@@ -198,6 +198,25 @@ publishes a container image to GitHub Container Registry (`release.yml`):
 git tag v1.1.1 && git push origin v1.1.1   # → ghcr.io/ghiwet/task-manager-api:1.1.1 (+ :latest)
 ```
 
+### 🔗 Supply Chain (actions, tokens, images)
+- **Actions (threat #47):** every third-party action and reusable workflow is pinned to a full commit SHA
+  (Dependabot bumps SHA and `# vX` comment, after a 7-day cooldown). Each workflow's token is read-only at
+  the top; write scopes live on the one job that needs them: `contents`/`packages`/`id-token: write` only on
+  release.yml's `publish-image` (the reused test job runs read-only), `security-events: write` only on the
+  scanners that upload SARIF. No `pull_request_target`/`workflow_run` triggers, checkout runs with
+  `persist-credentials: false` (no token left in `.git/config`), and `run:` scripts take values through
+  `env`, never `${{ }}`.
+- **Images (threat #48):** every image is `repository:tag@sha256:<digest>` — compose, the Dockerfile base,
+  Terraform's backing services, Testcontainers, CI containers (Semgrep, TruffleHog, promtool), and the app
+  itself via the chart's `image.digest` (the Argo CD Application sets it from the next release on).
+  `docker-compose.yml` is the single source for backing-service pins: Terraform's module reads it
+  (`compose_file`; `*_image` variables only override) and `TestcontainersConfig.composeImage` reads it, so
+  Dependabot's `docker-compose` bump (and `docker` for the Dockerfile) moves local dev, tests and kind
+  together.
+- **Guards:** `WorkflowHardeningTest` and `ImagePinningTest` fail the build on an unpinned action or
+  image, a widened token, a risky trigger, a persisted checkout token, an expression in `run:`, or a
+  Terraform/Testcontainers image that stops coming from compose's pins.
+
 ### 🔒 Security Scanning (CI)
 A layered security workflow (`security.yml`, manually triggered via `workflow_dispatch`) runs:
 
@@ -276,6 +295,7 @@ terraform init
 terraform apply -auto-approve -target=module.cluster
 
 # 2. build the image under the tag the Argo CD Application pins, and load it into the cluster
+#    (once the Application pins image.digest, skip this: the pods pull exactly that image from GHCR)
 (cd .. && ./mvnw clean package -DskipTests && docker build -t ghcr.io/ghiwet/task-manager-api:1.1.1 .)
 kind load docker-image ghcr.io/ghiwet/task-manager-api:1.1.1 --name task-manager
 
@@ -295,14 +315,20 @@ curl http://localhost:8091/actuator/health          # {"status":"UP"}
 terraform destroy -auto-approve
 ```
 Skip the build/load step to have Argo CD pull the released `ghcr.io/ghiwet/task-manager-api` image from
-GHCR instead (the package must be public, or supply an image pull secret).
+GHCR instead (the package is public; a private one needs an image pull secret). With `image.digest` set,
+the pods always pull that exact image, and a local build can't stand in for it.
 
 ### 🚀 GitOps Delivery (Argo CD)
 Terraform bootstraps Argo CD (push); from there Argo CD delivers the app (pull). The
 `argocd/applications/task-manager.yaml` **Application** points at the Helm chart in this repo and syncs it
 with **automated prune + self-heal** — the cluster continuously converges on Git, and manual drift (a
 deleted Deployment, an edited replica count) is reverted within seconds. Releasing a version is just
-bumping `image.tag` in that Application and pushing.
+bumping `image.tag` **and `image.digest`** in that Application and pushing: the release notes print the
+digest cosign signed (images are multi-arch, amd64 + arm64), and the chart renders
+`repository:tag@digest` (a digest needs an explicit `image.tag`), so re-pushing a tag in GHCR changes nothing
+that runs (threat #48). The pin starts
+with the next release: 1.1.1 is amd64-only and predates the unreleased fixes. Optionally check it first:
+`cosign verify ghcr.io/ghiwet/task-manager-api@sha256:<digest> --certificate-identity-regexp 'https://github.com/ghiwet/Task-Manager-API/.github/workflows/release.yml@refs/tags/v.*' --certificate-oidc-issuer https://token.actions.githubusercontent.com`.
 
 ```mermaid
 flowchart LR

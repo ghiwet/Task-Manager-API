@@ -11,3 +11,21 @@ updates:
     # community catch that before this repo adopts it. Doesn't delay security updates.
     cooldown:
       default-days: 7
+
+  # Threat #48: base and backing-service images are pinned by tag@digest. These bump tag and digest
+  # together; Terraform and TestcontainersConfig read docker-compose.yml's pins, so they follow. The CI
+  # workflow containers (Semgrep, TruffleHog) need manual bumps; promtool's must equal compose's
+  # Prometheus (ImagePinningTest).
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
