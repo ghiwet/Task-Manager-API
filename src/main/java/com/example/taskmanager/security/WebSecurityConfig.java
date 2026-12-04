@@ -30,9 +30,13 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -54,6 +58,9 @@ public class WebSecurityConfig {
 
     private static final String[] PUBLIC_ACTUATOR_PATHS = {
             "/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/prometheus"};
+
+    // Plain http only where no network attacker sits between browser and page.
+    private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "[::1]");
 
     private final RateLimitFilter rateLimitFilter;
     private final TenantFilter tenantFilter;
@@ -220,13 +227,21 @@ public class WebSecurityConfig {
         return converter;
     }
 
-    /** Lets the React SPA (another origin) call the API; Bearer tokens need no credentials/cookies. */
+    /**
+     * Lets the React SPA (another origin) call the API (threat #39). Bearer tokens need no cookies, so
+     * credentials stay off and only the methods and headers the SPA uses are allowed. Origins come from
+     * {@code app.cors.allowed-origins} per environment and must pass {@link #requireExactOrigin}: a
+     * wildcard, a pattern, {@code null} (sandboxed iframes, file: pages) or a non-loopback http origin
+     * fails startup, so a deployment can't open the API to every site by configuration.
+     */
     @Bean
     public CorsConfigurationSource corsConfigurationSource(
             @Value("${app.cors.allowed-origins:http://localhost:5173}") List<String> allowedOrigins) {
+        allowedOrigins.forEach(WebSecurityConfig::requireExactOrigin);
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(allowedOrigins);
-        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        config.setAllowCredentials(false);
+        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
         config.setAllowedHeaders(List.of("Authorization", "Content-Type"));
         config.setExposedHeaders(List.of("X-Rate-Limit-Remaining", "Retry-After"));
         config.setMaxAge(3600L);
@@ -234,5 +249,37 @@ public class WebSecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/api/**", config);
         return source;
+    }
+
+    /**
+     * Requires an origin exactly as a browser sends it: {@code https://host[:port]}, or {@code http} for a
+     * loopback host only (a network attacker who can inject into a plain-http page could use the API with
+     * that page's tokens). No path, query, user info, wildcard, pattern or {@code null}. Also applied to
+     * the Keycloak clients' web origins by {@code KeycloakRealmExportTest}.
+     */
+    static void requireExactOrigin(String origin) {
+        URI uri;
+        try {
+            uri = new URI(origin);
+        } catch (URISyntaxException ex) {
+            throw invalidOrigin(origin);
+        }
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        int port = uri.getPort();
+        boolean exact = host != null
+                && ("https".equals(scheme) || ("http".equals(scheme) && LOOPBACK_HOSTS.contains(host)))
+                && (port == -1 || (port > 0 && port <= 65535))
+                && origin.equals(origin.toLowerCase(Locale.ROOT))
+                // Browsers send exactly this form, so it also rules out a path, query, user info or "host:".
+                && origin.equals(scheme + "://" + host + (port == -1 ? "" : ":" + port));
+        if (!exact) {
+            throw invalidOrigin(origin);
+        }
+    }
+
+    private static IllegalStateException invalidOrigin(String origin) {
+        return new IllegalStateException("app.cors.allowed-origins entries must be exact https://host[:port] "
+                + "(http only for localhost), got: " + origin);
     }
 }

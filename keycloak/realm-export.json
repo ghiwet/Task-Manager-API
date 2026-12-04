@@ -33,6 +33,7 @@
         "redirectUris": ["http://localhost:8080/swagger-ui/oauth2-redirect.html", "http://localhost:8080/login/oauth2/code/keycloak"],
         "protocol": "openid-connect",
         "standardFlowEnabled": true,
+        "implicitFlowEnabled": false,
         "directAccessGrantsEnabled": true,
         "protocolMappers": [
           {
@@ -67,12 +68,14 @@
         "publicClient": true,
         "protocol": "openid-connect",
         "standardFlowEnabled": true,
+        "implicitFlowEnabled": false,
         "directAccessGrantsEnabled": false,
-        "redirectUris": ["http://localhost:5173/*"],
+        "serviceAccountsEnabled": false,
+        "redirectUris": ["http://localhost:5173/"],
         "webOrigins": ["http://localhost:5173"],
         "attributes": {
           "pkce.code.challenge.method": "S256",
-          "post.logout.redirect.uris": "http://localhost:5173/*"
+          "post.logout.redirect.uris": "http://localhost:5173/"
         },
         "protocolMappers": [
           {

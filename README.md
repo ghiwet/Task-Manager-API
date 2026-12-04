@@ -427,6 +427,32 @@ password, so lockouts don't reveal which usernames exist. Admins can unlock a us
 > re-import the realm: `docker compose up -d --force-recreate keycloak` (the compose Keycloak has no data
 > volume). In a cluster, recreate the Keycloak pod or add the mapper in the admin console.
 
+### 🔁 Exact Redirect URIs and CORS
+
+**Redirect URIs (threat #7).** Keycloak treats a trailing `*` in a redirect URI as a prefix match, so
+the SPA client's old `http://localhost:5173/*` would hand an authorization code to *any* page on that
+origin. Every client in `keycloak/realm-export.json` now lists exact redirect and post-logout URIs
+(`taskmanager-spa`: `http://localhost:5173/`, the SPA sends `${origin}/`), exact web origins (no `*` or
+`+`), and the public SPA client is code flow + PKCE S256 only: implicit flow, password grant and service
+account are off. Checked live against Keycloak: `/`, nothing else (not the bare origin, a sub-path, a
+query, a fragment, `https://`, `localhost:51730` or `localhost.evil.com:5173`), and a request without PKCE or with
+`response_type=token` is refused. `KeycloakRealmExportTest` fails the build on a wildcard, query,
+fragment or dot segment in a redirect URI, a redirect URI over plain http to a non-loopback host or
+(for clients with web origins) outside them, an SPA
+redirect other than its root `/`, a web origin that fails the CORS origin rule below (so no `*` or `+`),
+or a public client that loosens its flows. Another environment adds its own exact URIs; an
+existing Keycloak needs the same re-import as above.
+
+**CORS (threat #39).** Only `/api/**` has a CORS policy: origins from `app.cors.allowed-origins` (env
+`CORS_ALLOWED_ORIGINS`, default `http://localhost:5173`), no credentials (the SPA sends a Bearer header,
+never cookies), methods `GET/POST/PUT/DELETE`, headers `Authorization` and `Content-Type`. Each origin must
+be an exact, lower-case `https://host[:port]` (plain `http` only for `localhost`, `127.0.0.1` or `[::1]`,
+since anyone who can inject into a plain-http page could use the API with its tokens) — `*`, a pattern
+like `https://*.example.com`, a path, user info, a bad port or `null` fails startup, so a deployment
+can't open the API to every site by configuration. `CorsConfigTest` (preflights
+for allowed and refused origins, methods and headers, `null` and look-alike origins) and
+`CorsOriginValidationTest` cover it.
+
 ### 🚦 Rate Limiting
 
 Requests are throttled with [Bucket4j](https://bucket4j.com/) token buckets via a `RateLimitFilter` placed

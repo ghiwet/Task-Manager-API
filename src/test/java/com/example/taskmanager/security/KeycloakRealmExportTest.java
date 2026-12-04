@@ -4,14 +4,29 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.net.URI;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
- * Guards the committed Keycloak realm against account takeover by identity linking (threat #37). The
- * realm has no identity providers today; if one is added, it must not trust the provider's email
- * and no login flow may link a federated identity to an existing account automatically.
+ * Guards the committed Keycloak realm (imported by compose and Terraform).
+ * <ul>
+ *   <li>Threat #37: the realm has no identity providers today; if one is added, it must not trust the
+ *       provider's email and no login flow may link a federated identity to an existing account
+ *       automatically.</li>
+ *   <li>Threat #7: every redirect, post-logout redirect and web origin is exact. Keycloak treats a
+ *       trailing {@code *} as a prefix match, so {@code http://localhost:5173/*} would deliver codes to
+ *       any page on that origin (an open redirect or injected page there could take them), and a web
+ *       origin {@code *} lets any site read token responses. Public clients must use the code flow with
+ *       PKCE S256 only: no implicit flow, password grant or service account.</li>
+ * </ul>
  */
 class KeycloakRealmExportTest {
 
@@ -37,5 +52,81 @@ class KeycloakRealmExportTest {
                         .isNotEqualTo("idp-auto-link");
             }
         }
+    }
+
+    @Test
+    void redirectUrisAndWebOriginsAreExact() {
+        List<String> checked = new ArrayList<>();
+        for (JsonNode client : REALM.path("clients")) {
+            String id = client.path("clientId").asString();
+            Set<String> webOrigins = new HashSet<>();
+            for (JsonNode origin : client.path("webOrigins")) {
+                // Same rule as the API's CORS origins; "+" (derive from redirect URIs) and "*" fail it.
+                assertThatCode(() -> WebSecurityConfig.requireExactOrigin(origin.asString()))
+                        .as("%s web origin", id).doesNotThrowAnyException();
+                webOrigins.add(origin.asString());
+            }
+            for (String uri : redirectUris(client)) {
+                checked.add(uri);
+                assertThat(uri).as("%s redirect URI", id).doesNotContain("*").doesNotContain("#");
+                URI parsed = URI.create(uri);
+                assertThat(parsed.getRawQuery()).as("%s redirect URI %s", id, uri).isNull();
+                assertThat(parsed.normalize().toString()).as("%s redirect URI %s has dot segments", id, uri).isEqualTo(uri);
+                // Codes travel over TLS, or plain http only to a loopback host.
+                String origin = parsed.getScheme() + "://" + parsed.getRawAuthority();
+                assertThatCode(() -> WebSecurityConfig.requireExactOrigin(origin))
+                        .as("%s redirect URI %s origin", id, uri).doesNotThrowAnyException();
+                if (!webOrigins.isEmpty()) {
+                    // A browser client's codes go back only to its own origin.
+                    assertThat(webOrigins).as("%s redirect URI %s origin", id, uri).contains(origin);
+                }
+            }
+        }
+        assertThat(checked).as("the realm's clients were read").contains("http://localhost:5173/");
+    }
+
+    @Test
+    void spaRedirectsOnlyToItsRoot() {
+        // The SPA handles the callback at "/" (oidcConfig.ts); any other page there must not receive codes.
+        JsonNode spa = client("taskmanager-spa");
+        assertThat(redirectUris(spa)).allSatisfy(uri -> assertThat(URI.create(uri).getRawPath()).isEqualTo("/"));
+    }
+
+    @Test
+    void publicClientsUseCodeFlowWithPkceOnly() {
+        List<String> publicClients = new ArrayList<>();
+        for (JsonNode client : REALM.path("clients")) {
+            if (!client.path("publicClient").asBoolean(false)) {
+                continue;
+            }
+            String id = client.path("clientId").asString();
+            publicClients.add(id);
+            assertThat(client.path("standardFlowEnabled").asBoolean(false)).as("%s code flow", id).isTrue();
+            assertThat(client.path("attributes").path("pkce.code.challenge.method").asString(""))
+                    .as("%s PKCE method", id).isEqualTo("S256");
+            // Keycloak's defaults are false; spelled out so the export can't silently drift.
+            assertThat(client.path("implicitFlowEnabled").asBoolean(true)).as("%s implicit flow", id).isFalse();
+            assertThat(client.path("directAccessGrantsEnabled").asBoolean(true)).as("%s password grant", id).isFalse();
+            assertThat(client.path("serviceAccountsEnabled").asBoolean(true)).as("%s service account", id).isFalse();
+        }
+        assertThat(publicClients).contains("taskmanager-spa");
+    }
+
+    private static JsonNode client(String clientId) {
+        for (JsonNode client : REALM.path("clients")) {
+            if (clientId.equals(client.path("clientId").asString())) {
+                return client;
+            }
+        }
+        throw new AssertionError("no client " + clientId);
+    }
+
+    private static List<String> redirectUris(JsonNode client) {
+        List<String> uris = new ArrayList<>();
+        client.path("redirectUris").forEach(uri -> uris.add(uri.asString()));
+        // Keycloak stores post-logout redirect URIs as one "##"-separated attribute.
+        String postLogout = client.path("attributes").path("post.logout.redirect.uris").asString("");
+        Arrays.stream(postLogout.split("##")).filter(uri -> !uri.isBlank()).forEach(uris::add);
+        return uris;
     }
 }
