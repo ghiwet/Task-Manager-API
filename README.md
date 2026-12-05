@@ -696,6 +696,9 @@ HTTP POST /api/v1/tasks  (server span)
 
 - **HTTP, RestClient, JDBC** spans are auto-instrumented; JDBC query spans come from
   [`datasource-micrometer`](https://github.com/jdbc-observations/datasource-micrometer).
+- **Kubernetes:** the Helm chart deploys no collector (Tempo is compose-only), so `config.otlpTracingEndpoint`
+  defaults to empty and the chart turns OTLP export off; log lines still carry `traceId`/`spanId`. Point it
+  at a collector (e.g. `http://tempo:4318/v1/traces`) to export.
 - **Kafka propagation** is enabled by observation on the producer template and listener container
   (`spring.kafka.template.observation-enabled` / `spring.kafka.listener.observation-enabled`), so the
   consumer span joins the producer's trace via W3C `traceparent` headers.

@@ -46,7 +46,9 @@ config:
   keycloakBaseUrl: http://keycloak:8080
   keycloakClientId: springboot-app
   baseUrl: http://localhost:8080
-  otlpTracingEndpoint: http://tempo:4318/v1/traces
+  # OTLP/HTTP span endpoint, e.g. http://tempo:4318/v1/traces. Empty = no export (the chart deploys no
+  # collector; Tempo is compose-only): spans still give log lines their traceId/spanId.
+  otlpTracingEndpoint: ""
   # Fraction of requests traced (threat #35: spans live outside RLS). The jar defaults to 1.0 for
   # the local demo; deployments sample less.
   tracingSamplingProbability: "0.1"

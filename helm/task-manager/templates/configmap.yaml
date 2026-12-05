@@ -18,7 +18,11 @@ data:
   KEYCLOAK_BASE_URL: {{ .Values.config.keycloakBaseUrl | quote }}
   KEYCLOAK_CLIENT_ID: {{ .Values.config.keycloakClientId | quote }}
   BASE_URL: {{ .Values.config.baseUrl | quote }}
+  {{- if .Values.config.otlpTracingEndpoint }}
   MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: {{ .Values.config.otlpTracingEndpoint | quote }}
+  {{- else }}
+  MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED: "false"
+  {{- end }}
   TRACING_SAMPLING_PROBABILITY: {{ .Values.config.tracingSamplingProbability | quote }}
   SPRING_AI_OPENAI_CHAT_OPTIONS_MODEL: {{ .Values.config.openaiChatModel | quote }}
   TRUSTED_PROXIES: {{ .Values.config.trustedProxies | quote }}
