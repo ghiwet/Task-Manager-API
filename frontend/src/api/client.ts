@@ -1,4 +1,6 @@
-const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:8080';
+import { DEFAULT_API_BASE } from '../config/defaults.ts';
+
+const API_BASE = import.meta.env.VITE_API_BASE ?? DEFAULT_API_BASE;
 
 // The auth layer supplies the token via setTokenProvider; the client stays decoupled from it.
 let tokenProvider: () => string | undefined = () => undefined;

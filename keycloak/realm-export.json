@@ -11,6 +11,9 @@
     "maxDeltaTimeSeconds": 43200,
     "quickLoginCheckMilliSeconds": 1000,
     "minimumQuickLoginWaitSeconds": 60,
+    "accessTokenLifespan": 300,
+    "revokeRefreshToken": true,
+    "refreshTokenMaxReuse": 0,
     "components": {
       "org.keycloak.userprofile.UserProfileProvider": [
         {

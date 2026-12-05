@@ -26,6 +26,9 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  *       any page on that origin (an open redirect or injected page there could take them), and a web
  *       origin {@code *} lets any site read token responses. Public clients must use the code flow with
  *       PKCE S256 only: no implicit flow, password grant or service account.</li>
+ *   <li>Threat #4: the SPA keeps tokens in memory; access tokens live 5 minutes at most and each refresh
+ *       token works once (rotation), so a token lifted from the page is short-lived and a replayed refresh
+ *       token is refused.</li>
  * </ul>
  */
 class KeycloakRealmExportTest {
@@ -110,6 +113,13 @@ class KeycloakRealmExportTest {
             assertThat(client.path("serviceAccountsEnabled").asBoolean(true)).as("%s service account", id).isFalse();
         }
         assertThat(publicClients).contains("taskmanager-spa");
+    }
+
+    @Test
+    void tokensAreShortLivedAndRefreshTokensRotate() {
+        assertThat(REALM.path("accessTokenLifespan").asInt(Integer.MAX_VALUE)).as("access token seconds").isBetween(1, 300);
+        assertThat(REALM.path("revokeRefreshToken").asBoolean(false)).as("refresh token rotation").isTrue();
+        assertThat(REALM.path("refreshTokenMaxReuse").asInt(-1)).as("refresh token reuse").isZero();
     }
 
     private static JsonNode client(String clientId) {
