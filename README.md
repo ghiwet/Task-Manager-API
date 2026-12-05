@@ -325,9 +325,13 @@ public; a private one needs an image pull secret); a local build can't stand in 
 Terraform bootstraps Argo CD (push); from there Argo CD delivers the app (pull). The
 `argocd/applications/task-manager.yaml` **Application** points at the Helm chart in this repo and syncs it
 with **automated prune + self-heal** — the cluster continuously converges on Git, and manual drift (a
-deleted Deployment, an edited replica count) is reverted within seconds. Releasing a version is just
-bumping `image.tag` **and `image.digest`** in that Application and pushing: the release notes print the
-digest cosign signed (images are multi-arch, amd64 + arm64), and the chart renders
+deleted Deployment, an edited replica count) is reverted within seconds. Argo CD syncs the chart and the
+SealedSecret at pinned **commit SHAs**, not `main` or a tag (a tag can be moved), and Terraform — not Argo CD —
+applies the Application, so a push alone deploys nothing (threat #42; `GitOpsPinningTest`). Releasing a
+version: set the chart's `targetRevision` to `git rev-parse v<version>^{commit}`, `image.tag` **and
+`image.digest`** to the release notes' values, then `terraform apply`. Rotating a secret: re-seal and commit,
+point the secrets source's `targetRevision` at that commit, bump `secrets.revision`, `terraform apply`. The release notes print the digest
+cosign signed (images are multi-arch, amd64 + arm64), and the chart renders
 `repository:tag@digest` (a digest needs an explicit `image.tag`), so re-pushing a tag in GHCR changes nothing
 that runs (threat #48). Optionally check the signature first (cosign v3; the release signs with it):
 `cosign verify ghcr.io/ghiwet/task-manager-api@sha256:<digest> --certificate-identity-regexp 'https://github.com/ghiwet/Task-Manager-API/.github/workflows/release.yml@refs/tags/v.*' --certificate-oidc-issuer https://token.actions.githubusercontent.com`.
@@ -338,7 +342,7 @@ flowchart LR
     TF --> SVC[backing services]
     TF --> ARGO[Argo CD]
     TF --> APPCR[Application CR]
-    GH[GitHub: Helm chart] -->|sync| ARGO
+    GH[GitHub: chart at the release SHA] -->|sync| ARGO
     ARGO -->|reconcile| APP[task-manager app]
     SVC -.-> APP
 ```
@@ -601,7 +605,7 @@ Terraform's `redis_password` / `elasticsearch_app_password`). Traffic is still p
 cluster (threat #40). `BackingServiceAuthTest` covers the refusals and the role's limits.
 
 > **Upgrade order:** images before 1.1.0 don't send the Redis ACL username from the rate limiter. Roll
-> out 1.1.0 or later (the Argo Application pins 1.2.0) **before** `terraform apply` secures the kind
+> out 1.1.0 or later (the Argo Application pins 1.3.0) **before** `terraform apply` secures the kind
 > cluster's Redis and Elasticsearch; applied first, rate limiting drops to per-instance limits
 > (and `RateLimiterDegraded` fires) until it is running (the cache and search keep working, as `SPRING_DATA_REDIS_USERNAME`/`SPRING_ELASTICSEARCH_USERNAME`
 > reach any image).

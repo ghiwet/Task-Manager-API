@@ -1,7 +1,10 @@
-# Argo CD Application: the GitOps definition of the Task Manager deployment. Terraform applies this
-# once to bootstrap it; from then on Argo CD reconciles the app from this repo — a push that changes
-# the chart or the image tag is the deploy. Two sources: the app's Helm chart, plus the encrypted
-# SealedSecret, which a sync-wave applies first so the app's Secret exists before its pods start.
+# Argo CD Application: the GitOps definition of the Task Manager deployment. Terraform applies it (Argo CD
+# doesn't sync this file), and Argo CD reconciles the app from this repo at pinned commit SHAs (a tag can be
+# moved, a SHA can't), so a push alone deploys nothing (threat #42). Release: the chart's targetRevision =
+# git rev-parse v<version>^{commit}, image.tag + image.digest from the release notes, terraform apply.
+# Rotate a secret: re-seal and commit argocd/secrets, set the secrets source's targetRevision to that
+# commit's SHA, bump secrets.revision, terraform apply. Two sources: the app's Helm chart, plus the
+# encrypted SealedSecret, which a sync-wave applies first so the app's Secret exists before its pods start.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -15,7 +18,7 @@ spec:
     # The app's Secret, decrypted from the committed SealedSecret (annotated sync-wave "-1", so it
     # syncs and the controller unseals it before the app pods that consume it via envFrom).
     - repoURL: https://github.com/ghiwet/Task-Manager-API
-      targetRevision: main
+      targetRevision: 52d0d8eebd9b4858cfaae5aeaa3d4a939448494c   # the commit with the current SealedSecrets
       path: argocd/secrets
     # The application itself, via its Helm chart. `secrets.create=false` renders no plaintext Secret;
     # the Secret comes from the SealedSecret above. The chart defaults already point config at the
@@ -23,16 +26,16 @@ spec:
     # image.digest to the cosign-signed digest in its release notes (threat #48; a re-pushed tag changes
     # nothing that runs).
     - repoURL: https://github.com/ghiwet/Task-Manager-API
-      targetRevision: main
+      targetRevision: 52d0d8eebd9b4858cfaae5aeaa3d4a939448494c   # v1.3.0, the image.tag below
       path: helm/task-manager
       helm:
         valuesObject:
           image:
-            tag: "1.2.0"
-            digest: "sha256:7731c0f195a9336df65d3a57b49936804f7b6983888b81dfdf224f15533412d7"
+            tag: "1.3.0"
+            digest: "sha256:b0361dfeb2bcc08493f06e891c455ef9e44373be2ccd92b013738faaeef03b03"
           secrets:
             create: false
-            revision: "3"             # bump after re-sealing: re-runs the migration, rolls the pods
+            revision: "3"             # bump after re-sealing (with the secrets source's SHA): re-runs the migration, rolls the pods
   destination:
     server: https://kubernetes.default.svc
     namespace: task-manager           # same namespace as the backing services (created by Terraform)

@@ -65,8 +65,9 @@ module "backing_services" {
 
 # Bootstrap the Argo CD Application (a CRD instance) — a multi-source app that syncs both the Helm
 # chart and the SealedSecret. Applied with the kubectl provider because the kubernetes provider's
-# manifest resource needs the CRD at plan time, which a fresh apply lacks. From here Argo CD owns
-# the app, syncing the chart + SealedSecret from Git.
+# manifest resource needs the CRD at plan time, which a fresh apply lacks. Argo CD then syncs the chart
+# and SealedSecret at the commit SHAs pinned in the file; changing them (a release, a secret rotation) is
+# an edit plus terraform apply, so a push alone deploys nothing (threat #42).
 resource "kubectl_manifest" "task_manager_app" {
   depends_on = [module.argocd, module.sealed_secrets, module.backing_services]
   yaml_body  = file("${path.root}/../argocd/applications/task-manager.yaml")
