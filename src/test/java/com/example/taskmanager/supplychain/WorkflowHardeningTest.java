@@ -179,6 +179,86 @@ class WorkflowHardeningTest {
         }
     }
 
+    // Every ./mvnw job bootstraps the wrapper through the local action (cached download, retries). A job
+    // holding any write scope (publishing, or security-events for the CodeQL merge gate) restores no cache:
+    // an entry any run on main can write must not become code it runs.
+    @Test
+    void mavenRunsBootstrapTheWrapperAndWriteScopedJobsUseNoCache() {
+        List<String> jobs = new ArrayList<>();
+        List<String> writeScoped = new ArrayList<>();
+        forEachWorkflow((file, wf) -> forEachJob(wf, (jobName, job) -> {
+            boolean writes = hasWriteScope(job.containsKey("permissions") ? job.get("permissions") : wf.get("permissions"));
+            if (writes) {
+                writeScoped.add(file + ":" + jobName);
+            }
+            boolean bootstrapped = false;
+            for (Map<String, Object> step : steps(job)) {
+                String uses = String.valueOf(step.getOrDefault("uses", ""));
+                Map<?, ?> with = step.get("with") instanceof Map<?, ?> w ? w : Map.of();
+                if (uses.equals("./.github/actions/maven-wrapper")) {
+                    if (writes) {
+                        assertThat(String.valueOf(with.get("restore-cache"))).as("%s:%s restore-cache", file, jobName).isEqualTo("false");
+                    }
+                    bootstrapped = true;
+                } else if (writes) {
+                    assertThat(uses).as("%s:%s restores no cache", file, jobName).doesNotStartWith("actions/cache");
+                    // cache, cache-from, cache-dependency-path...: any cache input of setup-* or build actions.
+                    assertThat(with.keySet().stream().map(Object::toString).toList()).as("%s:%s step '%s' cache inputs",
+                            file, jobName, step.get("name")).noneMatch(k -> k.toLowerCase().contains("cache"));
+                }
+                if (step.get("run") != null && step.get("run").toString().contains("./mvnw") && !jobs.contains(file + ":" + jobName)) {
+                    jobs.add(file + ":" + jobName);
+                    assertThat(bootstrapped).as("%s:%s bootstraps the Maven wrapper before ./mvnw", file, jobName).isTrue();
+                }
+            }
+        }));
+        assertThat(jobs).as("jobs running ./mvnw").contains("ci.yml:build-test", "release.yml:publish-image", "pr-security.yml:codeql");
+        assertThat(writeScoped).as("write-scoped jobs").contains("release.yml:publish-image", "pr-security.yml:codeql");
+    }
+
+    // Effective permissions: a scope map, or a string such as read-all/write-all.
+    private static boolean hasWriteScope(Object permissions) {
+        if (permissions instanceof Map<?, ?> scopes) {
+            return scopes.values().stream().anyMatch("write"::equals);
+        }
+        return permissions != null && permissions.toString().startsWith("write");
+    }
+
+    // Local composite actions get the workflows' rules: pinned actions, no expressions in run scripts.
+    @Test
+    @SuppressWarnings("unchecked")
+    void compositeActionsArePinnedAndTheWrapperCacheIsGated() throws IOException {
+        List<Path> actions;
+        try (Stream<Path> dirs = Files.list(Path.of(".github/actions"))) {
+            actions = dirs.map(d -> d.resolve("action.yml")).filter(Files::exists).sorted().toList();
+        }
+        assertThat(actions).as("local actions").contains(Path.of(".github/actions/maven-wrapper/action.yml"));
+        for (Path action : actions) {
+            Map<String, Object> composite = new Yaml().load(Files.readString(action));
+            List<Map<String, Object>> steps = (List<Map<String, Object>>) ((Map<String, Object>) composite.get("runs")).get("steps");
+            int cacheSteps = 0;
+            for (Map<String, Object> step : steps) {
+                Object uses = step.get("uses");
+                if (uses != null) {
+                    assertThat(uses.toString().startsWith("./") || SHA_PINNED.matcher(uses.toString()).matches())
+                            .as("%s uses %s", action, uses).isTrue();
+                    if (uses.toString().startsWith("actions/cache")) {
+                        cacheSteps++;
+                        assertThat(((Map<String, Object>) step.get("with")).get("path")).as("%s cached path", action).isEqualTo("~/.m2/wrapper");
+                        assertThat(String.valueOf(step.get("if"))).as("%s cache step gated on restore-cache", action)
+                                .contains("inputs.restore-cache == 'true'");
+                    }
+                }
+                if (step.get("run") != null) {
+                    assertThat(step.get("run").toString()).as("%s run script", action).doesNotContain("${{");
+                }
+            }
+            if (action.endsWith("maven-wrapper/action.yml")) {
+                assertThat(cacheSteps).as("restore + save").isEqualTo(2);
+            }
+        }
+    }
+
     private interface WorkflowCheck {
         void check(String file, Map<String, Object> workflow);
     }

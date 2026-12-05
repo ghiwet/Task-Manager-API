@@ -1,0 +1,39 @@
+# Bootstraps the Maven wrapper before a job's first ./mvnw. setup-java's `cache: maven` covers
+# ~/.m2/repository only, and the wrapper's own Maven download from repo.maven.apache.org failed runs.
+# Restore, bootstrap with retries, then save right away, so a later test failure doesn't lose the cache.
+# Jobs holding any write scope (publishing, or security-events for the CodeQL merge gate) pass
+# restore-cache: 'false': a cache entry any run on main can write must never become a Maven binary they
+# execute (threat #47). They still get the retries.
+name: Maven wrapper
+description: Restore the cached Maven wrapper distribution, bootstrap it with retries, and cache it.
+inputs:
+  restore-cache:
+    description: "'false' for jobs with any write scope: bootstrap with retries but never run a cached Maven."
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Restore Maven wrapper distribution
+      id: restore
+      if: inputs.restore-cache == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.m2/wrapper
+        key: maven-wrapper-${{ hashFiles('.mvn/wrapper/maven-wrapper.properties') }}
+
+    - name: Bootstrap Maven (retries the download)
+      shell: bash
+      run: |
+        for attempt in 1 2 3; do
+          ./mvnw -q -B -v && exit 0
+          echo "Maven wrapper bootstrap failed (attempt $attempt)" >&2
+          [ "$attempt" -lt 3 ] && sleep 15
+        done
+        exit 1
+
+    - name: Cache Maven wrapper distribution
+      if: inputs.restore-cache == 'true' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.m2/wrapper
+        key: ${{ steps.restore.outputs.cache-primary-key }}

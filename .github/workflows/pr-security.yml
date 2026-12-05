@@ -40,6 +40,11 @@ jobs:
           distribution: 'temurin'
           java-version: '25'
 
+      - name: Bootstrap Maven wrapper
+        uses: ./.github/actions/maven-wrapper
+        with:
+          restore-cache: 'false'   # security-events write: no cache-fed Maven (threat #47)
+
       - name: Build with Maven
         run: ./mvnw clean install -DskipTests
 

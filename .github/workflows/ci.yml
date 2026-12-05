@@ -40,6 +40,9 @@ jobs:
           path: ${{ github.workspace }}/.onnx-cache
           key: spring-ai-onnx-all-MiniLM-L6-v2
 
+      - name: Bootstrap Maven wrapper
+        uses: ./.github/actions/maven-wrapper
+
       # Tests use Testcontainers (Docker is preinstalled on ubuntu-latest) and EmbeddedKafka;
       # they need no external services or secrets.
       - name: Build and test

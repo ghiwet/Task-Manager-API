@@ -30,6 +30,11 @@ jobs:
           distribution: 'temurin'
           java-version: '25'
 
+      - name: Bootstrap Maven wrapper
+        uses: ./.github/actions/maven-wrapper
+        with:
+          restore-cache: 'false'   # security-events write: no cache-fed Maven (threat #47)
+
       - name: Build with Maven
         run: ./mvnw clean install -DskipTests
 
@@ -133,9 +138,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: maven
 
       - name: Start Containers
         run: docker compose -f docker-compose.yml up --detach
+
+      - name: Bootstrap Maven wrapper
+        uses: ./.github/actions/maven-wrapper
 
       - name: Build the app
         run: ./mvnw clean package -DskipTests

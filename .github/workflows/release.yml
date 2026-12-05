@@ -38,7 +38,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+          # No dependency cache here: a cache any run on main can write must not feed this job (threat #47).
+
+      # Publishes and signs: never run a Maven restored from a cache other runs can write (threat #47).
+      - name: Bootstrap Maven wrapper
+        uses: ./.github/actions/maven-wrapper
+        with:
+          restore-cache: 'false'
 
       # The test job (reused CI) already ran the suite on this commit; here we just package the jar.
       - name: Build jar
