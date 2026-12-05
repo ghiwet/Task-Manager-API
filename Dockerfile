@@ -1,5 +1,5 @@
 # Temurin JDK base, pinned by digest (threat #48); Dependabot bumps tag and digest together.
-FROM eclipse-temurin:25.0.5.1_2-jdk@sha256:eb239215d8ac266fa3bee3a79b24274dcfb53ce7e762d24d2147685435b1aaec
+FROM eclipse-temurin:27.0.1.0-jdk@sha256:5e6d9093c7a8e95adfaa8828253c58f2c6820116d07a062440a778358807578a
 
 # Set working directory inside container
 WORKDIR /app
