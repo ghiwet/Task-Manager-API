@@ -15,10 +15,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 /**
  * Threats #28 and #30: Redis and Elasticsearch run with authentication, started exactly as in
@@ -101,7 +103,10 @@ class BackingServiceAuthTest {
     void elasticsearchRefusesAnonymousAndDefaultCredentials() throws Exception {
         assertThat(status("GET", "/", null)).isEqualTo(401);
         assertThat(status("GET", "/tasks/_search", null)).isEqualTo(401);
-        assertThat(status("GET", "/", basic("elastic", "changeme"))).as("no default superuser password").isEqualTo(401);
+        // Waits only while the reserved realm answers 503 (it can't check yet, briefly, just after startup).
+        int superuser = await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1))
+                .until(() -> status("GET", "/", basic("elastic", "changeme")), code -> code != 503);
+        assertThat(superuser).as("no default superuser password").isEqualTo(401);
     }
 
     @Test

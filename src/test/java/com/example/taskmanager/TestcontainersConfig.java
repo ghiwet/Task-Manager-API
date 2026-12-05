@@ -88,7 +88,8 @@ public class TestcontainersConfig {
      * Elasticsearch with security on, started through the same script and role file as
      * docker-compose and the kind cluster (threat #30): the app's file-realm user has only the
      * taskmanager_app role. Plain HTTP, as in those deployments (threat #40). Ready once it answers
-     * 401 to an anonymous request. A plain container, not Testcontainers' ElasticsearchContainer,
+     * 401 to a login as the built-in {@code elastic} user (anonymous requests are refused earlier).
+     * A plain container, not Testcontainers' ElasticsearchContainer,
      * which would set a default {@code elastic} superuser password the deployments don't have.
      */
     public static GenericContainer<?> securedElasticsearch() {
@@ -105,7 +106,10 @@ public class TestcontainersConfig {
                         "/usr/local/bin/start-with-app-user.sh")
                 .withCommand("/usr/local/bin/start-with-app-user.sh")
                 .withExposedPorts(9200)
-                .waitingFor(Wait.forHttp("/").forPort(9200).forStatusCode(401).withStartupTimeout(Duration.ofMinutes(3)));
+                // Ready once a reserved-user login is refused too: under load, anonymous requests get 401 while
+                // the reserved realm still answers 503 (BackingServiceAuthTest hit it when it started the container).
+                .waitingFor(Wait.forHttp("/").forPort(9200).withBasicCredentials("elastic", "changeme")
+                        .forStatusCode(401).withStartupTimeout(Duration.ofMinutes(3)));
     }
 
     public static String elasticsearchUrl(GenericContainer<?> elasticsearch) {
