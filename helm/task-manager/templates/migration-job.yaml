@@ -37,6 +37,9 @@ spec:
         - name: migrate
           image: {{ include "task-manager.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Same JVM as the app; without requests the pod is BestEffort, the first one a node OOM kills.
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
           envFrom:
             - configMapRef:
                 name: {{ include "task-manager.fullname" . }}-config

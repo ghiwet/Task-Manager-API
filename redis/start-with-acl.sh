@@ -11,6 +11,14 @@ set -eu
 : "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"
 umask 077
 printf 'user default off\nuser taskmanager-app on >%s ~* &* +@all -@dangerous +info\n' "$REDIS_PASSWORD" > /tmp/redis.conf
+# Under a container memory limit (kind), cap Redis below it: noeviction refuses writes instead of
+# dropping keys, so rate-limit buckets and password-change counters are never silently reset (the app
+# falls back to its local limiter / fails password changes closed) -- also when the task cache fills it,
+# an accepted trade-off. No RDB snapshots there (the pod keeps no data): a BGSAVE fork's copied pages
+# would count against the same limit.
+if [ -n "${REDIS_MAXMEMORY:-}" ]; then
+    printf 'maxmemory %s\nmaxmemory-policy noeviction\nsave ""\n' "$REDIS_MAXMEMORY" >> /tmp/redis.conf
+fi
 if [ "$(id -u)" = 0 ]; then
     chown redis:redis /tmp/redis.conf
 fi

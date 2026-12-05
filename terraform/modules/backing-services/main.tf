@@ -17,6 +17,19 @@ locals {
     elasticsearch = coalesce(var.elasticsearch_image, local.compose_images["elasticsearch"])
   }
 
+  # Memory requests = limits, so the scheduler reserves what each pod may use and an overrun kills only
+  # that container. Without limits a JVM sizes its heap from the whole node (Keycloak's launcher takes
+  # 70% of it), and the kernel OOM-killed Keycloak on a shared kind node. JVM heaps stay at or under
+  # half the limit (metaspace, threads, direct buffers). No CPU limits: throttling stalls JVM startup.
+  resources = {
+    postgres      = { requests = { cpu = "100m", memory = "512Mi" }, limits = { memory = "512Mi" } } # ~105Mi peak
+    redis         = { requests = { cpu = "50m", memory = "256Mi" }, limits = { memory = "256Mi" } }
+    elasticsearch = { requests = { cpu = "250m", memory = "1536Mi" }, limits = { memory = "1536Mi" } } # heap 512m; ~930Mi resident
+    kafka         = { requests = { cpu = "250m", memory = "1Gi" }, limits = { memory = "1Gi" } }       # heap 512m + direct 256m
+    kafka_init    = { requests = { cpu = "100m", memory = "512Mi" }, limits = { memory = "512Mi" } }   # tool default 256M
+    keycloak      = { requests = { cpu = "250m", memory = "1Gi" }, limits = { memory = "1Gi" } }       # heap 50%; ~590Mi peak
+  }
+
   postgres      = { app = "postgres" }
   redis         = { app = "redis" }
   kafka         = { app = "kafka" }
@@ -80,6 +93,8 @@ resource "kubernetes_deployment" "postgres" {
   }
   spec {
     replicas = 1
+    # Single replica, no persistent data: replace the pod instead of surging a second fully-reserved one.
+    strategy { type = "Recreate" }
     selector { match_labels = local.postgres }
     template {
       metadata { labels = local.postgres }
@@ -87,6 +102,10 @@ resource "kubernetes_deployment" "postgres" {
         container {
           name  = "postgres"
           image = local.images.postgres
+          resources {
+            requests = local.resources.postgres.requests
+            limits   = local.resources.postgres.limits
+          }
           env {
             name  = "POSTGRES_DB"
             value = var.postgres_db
@@ -162,6 +181,8 @@ resource "kubernetes_deployment" "redis" {
   }
   spec {
     replicas = 1
+    # Single replica, no persistent data: replace the pod instead of surging a second fully-reserved one.
+    strategy { type = "Recreate" }
     selector { match_labels = local.redis }
     template {
       metadata {
@@ -184,6 +205,10 @@ resource "kubernetes_deployment" "redis" {
           name    = "redis"
           image   = local.images.redis
           command = ["/usr/local/bin/start-with-acl.sh"]
+          resources {
+            requests = local.resources.redis.requests
+            limits   = local.resources.redis.limits
+          }
           env {
             name = "REDIS_PASSWORD"
             value_from {
@@ -192,6 +217,10 @@ resource "kubernetes_deployment" "redis" {
                 key  = "REDIS_PASSWORD"
               }
             }
+          }
+          env {
+            name  = "REDIS_MAXMEMORY" # below the 256Mi limit; start-with-acl.sh sets noeviction
+            value = "192mb"
           }
           env {
             name = "REDISCLI_AUTH"
@@ -267,6 +296,8 @@ resource "kubernetes_deployment" "elasticsearch" {
   }
   spec {
     replicas = 1
+    # Single replica, no persistent data: replace the pod instead of surging a second fully-reserved one.
+    strategy { type = "Recreate" }
     selector { match_labels = local.elasticsearch }
     template {
       metadata {
@@ -289,6 +320,10 @@ resource "kubernetes_deployment" "elasticsearch" {
           name  = "elasticsearch"
           image = local.images.elasticsearch
           args  = ["/usr/local/bin/start-with-app-user.sh"]
+          resources {
+            requests = local.resources.elasticsearch.requests
+            limits   = local.resources.elasticsearch.limits
+          }
           env {
             name  = "discovery.type"
             value = "single-node"
@@ -396,6 +431,8 @@ resource "kubernetes_deployment" "kafka" {
   }
   spec {
     replicas = 1
+    # Single replica, no persistent data: replace the pod instead of surging a second fully-reserved one.
+    strategy { type = "Recreate" }
     selector { match_labels = local.kafka }
     template {
       metadata {
@@ -425,6 +462,10 @@ resource "kubernetes_deployment" "kafka" {
           name    = "kafka-init"
           image   = local.images.kafka
           command = ["/bin/sh", "-c"]
+          resources {
+            requests = local.resources.kafka_init.requests
+            limits   = local.resources.kafka_init.limits
+          }
           args = [<<-EOT
             set -e
             # Format from a minimal file, as docker-compose does: KafkaDockerWrapper setup formats the
@@ -479,6 +520,10 @@ resource "kubernetes_deployment" "kafka" {
         container {
           name  = "kafka"
           image = local.images.kafka
+          resources {
+            requests = local.resources.kafka.requests
+            limits   = local.resources.kafka.limits
+          }
           port { container_port = 9092 }
           dynamic "env" {
             for_each = local.kafka_common_env
@@ -486,6 +531,10 @@ resource "kubernetes_deployment" "kafka" {
               name  = env.key
               value = env.value
             }
+          }
+          env {
+            name  = "KAFKA_HEAP_OPTS" # broker default is -Xms1G -Xmx1G, the whole limit
+            value = "-Xms256m -Xmx512m -XX:MaxDirectMemorySize=256m"
           }
           volume_mount {
             name       = "kafka-data"
@@ -535,6 +584,8 @@ resource "kubernetes_deployment" "keycloak" {
   }
   spec {
     replicas = 1
+    # Single replica, no persistent data: replace the pod instead of surging a second fully-reserved one.
+    strategy { type = "Recreate" }
     selector { match_labels = local.keycloak }
     template {
       metadata { labels = local.keycloak }
@@ -543,6 +594,14 @@ resource "kubernetes_deployment" "keycloak" {
           name  = "keycloak"
           image = local.images.keycloak
           args  = ["start-dev", "--import-realm"]
+          resources {
+            requests = local.resources.keycloak.requests
+            limits   = local.resources.keycloak.limits
+          }
+          env {
+            name  = "JAVA_OPTS_KC_HEAP" # replaces the launcher's MaxRAMPercentage=70
+            value = "-XX:MaxRAMPercentage=50 -XX:InitialRAMPercentage=25"
+          }
           env {
             name  = "KEYCLOAK_ADMIN"
             value = "admin"

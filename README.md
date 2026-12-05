@@ -275,10 +275,18 @@ helm uninstall tm && kind delete cluster --name tm   # cleanup
 (Postgres/Redis/Kafka/Elasticsearch/Keycloak) **in-cluster**, and **Argo CD** — as reusable modules
 (`cluster`, `backing-services`, `argocd`) composed by a root config. The app itself is *not* deployed by
 Terraform; Argo CD delivers it (see below). Kafka is advertised as its in-cluster service, so it connects
-fully (unlike the compose+kind setup above).
+fully (unlike the compose+kind setup above). Every backing service has a memory limit equal to its request,
+and the JVMs (Elasticsearch, Kafka, Keycloak) cap their heaps at or under half of it — without a limit a JVM sizes
+its heap from the whole node and the kernel OOM-kills it (`BackingServiceResourcesTest`); the chart gives the
+app and its migration Job memory requests and limits (`ChartResourcesTest`). The services keep
+no data across pod restarts (dev only).
 
-Run it in three steps — the local image is loaded **after** the cluster exists so the app's pods find it
-without pulling from GHCR:
+Run it in two steps — the cluster first, so the providers can reach it. Memory: the pods request about
+5.5 GiB (6.3 GiB while a migration Job runs) and Argo CD uses more without requests, so give Docker 8 GB
+and stop the compose stack while kind runs; two stacks in one 8 GB VM hit global OOM kills no limit
+prevents. If an apply that changes a backing service's script fails with "Provider produced inconsistent
+final plan" (its pod template carries the ConfigMap's resourceVersion), run `terraform apply` again.
+
 The Postgres owner (Flyway) password and the app's Kafka SCRAM password have no defaults: copy
 `terraform.tfvars.example` to the gitignored `terraform.tfvars` and set `postgres_owner_password` to
 `SPRING_FLYWAY_PASSWORD` in the migration SealedSecret, and `kafka_app_password` to the password in the app
