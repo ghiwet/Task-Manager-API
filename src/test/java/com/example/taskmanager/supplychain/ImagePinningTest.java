@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  *   <li>Terraform's backing services and the Testcontainers images, which read compose's pins (one
  *       source, so a Dependabot bump moves the kind cluster, the tests and local dev together);</li>
  *   <li>the app itself: the chart renders {@code image.digest} as {@code repository:tag@digest} (and names
- *       the migration Job after it); the GitOps Application sets it from the next release on.</li>
+ *       the migration Job after it); the GitOps Application pins it.</li>
  * </ul>
  * CI workflow containers are checked by {@link WorkflowHardeningTest}.
  */
@@ -89,17 +89,16 @@ class ImagePinningTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void gitOpsApplicationDigestIsWellFormedWhenSet() throws IOException {
+    void gitOpsApplicationIsPinnedByDigest() throws IOException {
         Map<String, Object> app = new Yaml().load(Files.readString(Path.of("argocd/applications/task-manager.yaml")));
         List<Map<String, Object>> sources = (List<Map<String, Object>>) ((Map<String, Object>) app.get("spec")).get("sources");
         Map<String, Object> chart = sources.stream().filter(s -> "helm/task-manager".equals(s.get("path"))).findFirst().orElseThrow();
         Map<String, Object> image = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) chart.get("helm"))
                 .get("valuesObject")).get("image");
-        assertThat(image.get("tag")).as("image.tag").isNotNull();
-        // Pinned from the next (multi-arch) release on; 1.1.1 is amd64-only.
-        if (image.get("digest") != null) {
-            assertThat(String.valueOf(image.get("digest"))).as("image.digest").matches("sha256:[0-9a-f]{64}");
-        }
+        // A release version, so the tag names what the digest is (and the migration Job is named after it).
+        assertThat(String.valueOf(image.get("tag"))).as("image.tag").matches("\\d+\\.\\d+\\.\\d+");
+        assertThat(image.get("digest")).as("image.digest").isNotNull();
+        assertThat(String.valueOf(image.get("digest"))).as("image.digest").matches("sha256:[0-9a-f]{64}");
     }
 
     @Test

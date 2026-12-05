@@ -208,7 +208,7 @@ git tag v1.2.0 && git push origin v1.2.0   # → ghcr.io/ghiwet/task-manager-api
   `env`, never `${{ }}`.
 - **Images (threat #48):** every image is `repository:tag@sha256:<digest>` — compose, the Dockerfile base,
   Terraform's backing services, Testcontainers, CI containers (Semgrep, TruffleHog, promtool), and the app
-  itself via the chart's `image.digest` (the Argo CD Application sets it from the next release on).
+  itself via the chart's `image.digest` (the Argo CD Application pins the release's signed digest).
   `docker-compose.yml` is the single source for backing-service pins: Terraform's module reads it
   (`compose_file`; `*_image` variables only override) and `TestcontainersConfig.composeImage` reads it, so
   Dependabot's `docker-compose` bump (and `docker` for the Dockerfile) moves local dev, tests and kind
@@ -294,12 +294,8 @@ terraform init
 # 1. create just the cluster
 terraform apply -auto-approve -target=module.cluster
 
-# 2. build the image under the tag the Argo CD Application pins, and load it into the cluster
-#    (once the Application pins image.digest, skip this: the pods pull exactly that image from GHCR)
-(cd .. && ./mvnw clean package -DskipTests && docker build -t ghcr.io/ghiwet/task-manager-api:1.1.1 .)
-kind load docker-image ghcr.io/ghiwet/task-manager-api:1.1.1 --name task-manager
-
-# 3. bring up the backing services + Argo CD, which then syncs the app from Git
+# 2. bring up the backing services + Argo CD, which then syncs the app from Git (nothing to build: the
+#    Application pins image.tag + image.digest, so pods pull that signed multi-arch image from GHCR)
 terraform apply -auto-approve
 
 # apply returns once the Argo CD Application is created; the app is synced asynchronously, so
@@ -314,9 +310,8 @@ curl http://localhost:8091/actuator/health          # {"status":"UP"}
 # tear it all down (cluster included)
 terraform destroy -auto-approve
 ```
-Skip the build/load step to have Argo CD pull the released `ghcr.io/ghiwet/task-manager-api` image from
-GHCR instead (the package is public; a private one needs an image pull secret). With `image.digest` set,
-the pods always pull that exact image, and a local build can't stand in for it.
+The pods pull the pinned `ghcr.io/ghiwet/task-manager-api@sha256:…` image from GHCR (the package is
+public; a private one needs an image pull secret); a local build can't stand in for the digest.
 
 ### 🚀 GitOps Delivery (Argo CD)
 Terraform bootstraps Argo CD (push); from there Argo CD delivers the app (pull). The
@@ -326,8 +321,7 @@ deleted Deployment, an edited replica count) is reverted within seconds. Releasi
 bumping `image.tag` **and `image.digest`** in that Application and pushing: the release notes print the
 digest cosign signed (images are multi-arch, amd64 + arm64), and the chart renders
 `repository:tag@digest` (a digest needs an explicit `image.tag`), so re-pushing a tag in GHCR changes nothing
-that runs (threat #48). The pin starts
-with the next release: 1.1.1 is amd64-only and predates the unreleased fixes. Optionally check it first:
+that runs (threat #48). Optionally check the signature first (cosign v3; the release signs with it):
 `cosign verify ghcr.io/ghiwet/task-manager-api@sha256:<digest> --certificate-identity-regexp 'https://github.com/ghiwet/Task-Manager-API/.github/workflows/release.yml@refs/tags/v.*' --certificate-oidc-issuer https://token.actions.githubusercontent.com`.
 
 ```mermaid
@@ -599,7 +593,7 @@ Terraform's `redis_password` / `elasticsearch_app_password`). Traffic is still p
 cluster (threat #40). `BackingServiceAuthTest` covers the refusals and the role's limits.
 
 > **Upgrade order:** images before 1.1.0 don't send the Redis ACL username from the rate limiter. Roll
-> out 1.1.0 or later (the Argo Application pins 1.1.1) **before** `terraform apply` secures the kind
+> out 1.1.0 or later (the Argo Application pins 1.2.0) **before** `terraform apply` secures the kind
 > cluster's Redis and Elasticsearch; applied first, rate limiting drops to per-instance limits
 > (and `RateLimiterDegraded` fires) until it is running (the cache and search keep working, as `SPRING_DATA_REDIS_USERNAME`/`SPRING_ELASTICSEARCH_USERNAME`
 > reach any image).
