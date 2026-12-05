@@ -3,22 +3,38 @@ package com.example.taskmanager.exception;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+/**
+ * Maps exceptions to RFC 9457 problem details. Spring MVC's own exceptions (unreadable body, wrong method
+ * or content type, a path variable of the wrong type, unknown path...) go through
+ * {@link ResponseEntityExceptionHandler}, so a request the client got wrong is a 4xx, not the catch-all
+ * 500. Details never echo the request body or a rejected value (they can carry task text, threat #35).
+ */
 @RestControllerAdvice
-public class GlobalExceptionHandler {
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
@@ -40,16 +56,43 @@ public class GlobalExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
     }
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ProblemDetail handleValidation(MethodArgumentNotValidException ex) {
-        meterRegistry.counter("http.errors.total", "type", "MethodArgumentNotValidException", "status", "400").increment();
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex, HttpHeaders headers,
+                                                                  HttpStatusCode status, WebRequest request) {
         Map<String, String> fieldErrors = new LinkedHashMap<>();
         for (FieldError error : ex.getBindingResult().getFieldErrors()) {
             fieldErrors.putIfAbsent(error.getField(), error.getDefaultMessage());
         }
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Validation failed");
         problem.setProperty("errors", fieldErrors);
-        return problem;
+        return handleExceptionInternal(ex, problem, headers, status, request);
+    }
+
+    // Every Spring MVC exception lands here: count it and replace details that would echo the request.
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
+                                                             HttpStatusCode statusCode, WebRequest request) {
+        meterRegistry.counter("http.errors.total", "type", ex.getClass().getSimpleName(),
+                "status", String.valueOf(statusCode.value())).increment();
+        if (statusCode.is5xxServerError()) {
+            // Class only: e.g. a JSON write failure's message can quote field values (threat #35).
+            log.error("Request failed: {}", ex.getClass().getName());
+        }
+        // ErrorResponse exceptions (e.g. NoResourceFoundException) arrive without a body; resolve it as Spring would.
+        if (body == null && ex instanceof ErrorResponse errorResponse) {
+            body = errorResponse.updateAndGetBody(getMessageSource(), LocaleContextHolder.getLocale());
+        }
+        if (body instanceof ProblemDetail problem && statusCode.is4xxClientError()) {
+            if (ex instanceof HttpMessageNotReadableException) {
+                problem.setDetail("Malformed request body");
+            } else if (ex instanceof TypeMismatchException mismatch) {
+                problem.setDetail(mismatch.getPropertyName() == null ? "Invalid parameter value"
+                        : "Invalid value for '" + mismatch.getPropertyName() + "'");
+            } else if (ex instanceof NoResourceFoundException || ex instanceof NoHandlerFoundException) {
+                problem.setDetail("Resource not found");
+            }
+        }
+        return super.handleExceptionInternal(ex, body, headers, statusCode, request);
     }
 
     @ExceptionHandler(IllegalStateException.class)
@@ -82,13 +125,6 @@ public class GlobalExceptionHandler {
     public ProblemDetail handleAccessDenied(AccessDeniedException ex) {
         meterRegistry.counter("http.errors.total", "type", "AccessDeniedException", "status", "403").increment();
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, "Access denied");
-    }
-
-    // Unmapped paths (e.g. an unversioned/old URL) should be a clean 404, not swallowed as a 500.
-    @ExceptionHandler(NoResourceFoundException.class)
-    public ProblemDetail handleNoResource(NoResourceFoundException ex) {
-        meterRegistry.counter("http.errors.total", "type", "NoResourceFoundException", "status", "404").increment();
-        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "Resource not found");
     }
 
     // Concurrent modification of an @Version-guarded entity is a client-retriable conflict, not a 500.
