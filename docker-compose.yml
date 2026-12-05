@@ -113,7 +113,7 @@ services:
   # at format time means the broker never has to serve traffic unauthenticated. Shares kafka_data
   # with the kafka service, which detects storage is already formatted and skips its own format step.
   kafka-init:
-    image: apache/kafka:4.3.0@sha256:0be4c9eb3565733612d2836d65636fd611a219ebcf5b4162e5ac259ea0ecb907
+    image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
     container_name: taskmanager_kafka_init
     environment:
       <<: *kafka-common-env
@@ -150,7 +150,7 @@ services:
           --add-scram 'SCRAM-SHA-512=[name=kafka-ui,password=kafka-ui-secret]'
 
   kafka:
-    image: apache/kafka:4.3.0@sha256:0be4c9eb3565733612d2836d65636fd611a219ebcf5b4162e5ac259ea0ecb907
+    image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
     container_name: taskmanager_kafka
     hostname: kafka
     restart: always
