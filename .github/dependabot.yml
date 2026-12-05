@@ -11,6 +11,11 @@ updates:
     # community catch that before this repo adopts it. Doesn't delay security updates.
     cooldown:
       default-days: 7
+    # Every codeql-action step in a workflow must run the same version, so one PR bumps them all.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
 
   # Threat #48: base and backing-service images are pinned by tag@digest. These bump tag and digest
   # together; Terraform and TestcontainersConfig read docker-compose.yml's pins, so they follow. The CI
@@ -22,6 +27,10 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    # The JDK follows the pom's LTS release (25); a major bump moves both together, by hand.
+    ignore:
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "docker-compose"
     directory: "/"

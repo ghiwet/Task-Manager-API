@@ -1,4 +1,7 @@
-# Single-binary Tempo for local dev: receive OTLP spans, store them on local disk.
+# Single-binary Tempo 3 for local dev: receive OTLP spans, store them on local disk.
+# Tempo 3 removed the ingester/compactor: recent traces are served by the live-store (WAL under
+# /var/tempo/live-store) and retention runs as backend-worker jobs. Upgrading from 2.x leaves the old
+# ingester WAL unused in the tempo_data volume; `docker compose rm -sv tempo` drops it.
 server:
   http_listen_port: 3200
 
@@ -11,17 +14,15 @@ distributor:
         grpc:        # OTLP/gRPC on :4317
           endpoint: "0.0.0.0:4317"
 
-ingester:
-  max_block_duration: 5m   # flush quickly so traces appear in search promptly
+query_frontend:
+  query_end_cutoff: 5s   # default 30s hides the newest traces from search; dev wants them now
 
-compactor:
+backend_worker:
   compaction:
     block_retention: 1h    # dev only — keep traces briefly
 
 storage:
   trace:
     backend: local
-    wal:
-      path: /var/tempo/wal
     local:
       path: /var/tempo/blocks
