@@ -12,3 +12,14 @@ groups:
         annotations:
           summary: "Rate limiting on per-instance fallback ({{ $labels.instance }})"
           description: "Redis has been unusable for rate limiting for 5m: limits are per instance, not shared. Check Redis and the app's Redis credential (rate_limit_backend_error_total)."
+
+      # Requests that took a fallback bucket while the backend reads healthy: the first connect was too slow
+      # for them (rate_limit_backend_degraded stays 0, so RateLimiterDegraded can't see it).
+      - alert: RateLimiterConnectFallbacks
+        expr: sum by (job, instance) (increase(rate_limit_fallback_total{job="task-manager-api", reason="connecting"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Rate limit requests falling back while connecting to Redis ({{ $labels.instance }})"
+          description: "For 10m some requests found the Redis connection still being made and used per-instance buckets. Check Redis latency (connect + AUTH must finish within 1s)."

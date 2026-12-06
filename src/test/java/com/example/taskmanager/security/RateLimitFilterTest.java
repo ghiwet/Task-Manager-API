@@ -16,6 +16,8 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -48,15 +50,17 @@ class RateLimitFilterTest extends AbstractIntegrationTest {
 
     @Test
     void whenRateLimitExceeded_thenReturns429WithRetryAfter() throws Exception {
+        var before = RateLimitTestSupport.snapshot(meterRegistry);
         for (int i = 0; i < 3; i++) {
             mockMvc.perform(get("/api/v1/tasks")
                             .with(jwt().jwt(j -> j.subject("rate-test-user").claim("preferred_username", "rate-test-user").claim("tenant_id", "tenant-test")).authorities(new SimpleGrantedAuthority("ROLE_USER"))))
                     .andExpect(status().isOk());
         }
 
-        mockMvc.perform(get("/api/v1/tasks")
-                        .with(jwt().jwt(j -> j.subject("rate-test-user").claim("preferred_username", "rate-test-user").claim("tenant_id", "tenant-test")).authorities(new SimpleGrantedAuthority("ROLE_USER"))))
-                .andExpect(status().isTooManyRequests())
+        var limited = mockMvc.perform(get("/api/v1/tasks")
+                .with(jwt().jwt(j -> j.subject("rate-test-user").claim("preferred_username", "rate-test-user").claim("tenant_id", "tenant-test")).authorities(new SimpleGrantedAuthority("ROLE_USER"))));
+        RateLimitTestSupport.assertStayedOnSharedBuckets(meterRegistry, before);
+        limited.andExpect(status().isTooManyRequests())
                 .andExpect(header().exists("Retry-After"))
                 .andExpect(header().string("X-Rate-Limit-Remaining", "0"))
                 .andExpect(jsonPath("$.status").value(429))
@@ -74,6 +78,7 @@ class RateLimitFilterTest extends AbstractIntegrationTest {
     // Threat #16: rotating X-Forwarded-For must not buy a fresh anonymous bucket.
     @Test
     void anonymousCallerCannotDodgeTheLimitByRotatingXForwardedFor() throws Exception {
+        var before = RateLimitTestSupport.snapshot(meterRegistry);
         for (int i = 0; i < 3; i++) {
             mockMvc.perform(get(ANONYMOUS_PATH)
                             .with(fromPeer("203.0.113.7"))
@@ -81,10 +86,11 @@ class RateLimitFilterTest extends AbstractIntegrationTest {
                     .andExpect(result -> assertNotEquals(429, result.getResponse().getStatus()));
         }
 
-        mockMvc.perform(get(ANONYMOUS_PATH)
-                        .with(fromPeer("203.0.113.7"))
-                        .header("X-Forwarded-For", randomIp()))
-                .andExpect(status().isTooManyRequests());
+        var limited = mockMvc.perform(get(ANONYMOUS_PATH)
+                .with(fromPeer("203.0.113.7"))
+                .header("X-Forwarded-For", randomIp()));
+        RateLimitTestSupport.assertStayedOnSharedBuckets(meterRegistry, before);
+        limited.andExpect(status().isTooManyRequests());
     }
 
     @Test
@@ -111,13 +117,16 @@ class RateLimitFilterTest extends AbstractIntegrationTest {
     void throttledRequestsToRandomPathsDoNotMintNewMeters() throws Exception {
         String peer = "192.0.2.77";
         double before = exceededCount("ip", "other"); // other tests add to this series too
+        var buckets = RateLimitTestSupport.snapshot(meterRegistry);
         for (int i = 0; i < 3; i++) {
             mockMvc.perform(get(ANONYMOUS_PATH).with(fromPeer(peer)));
         }
+        List<Integer> statuses = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
-            mockMvc.perform(get("/probe/" + UUID.randomUUID()).with(fromPeer(peer)))
-                    .andExpect(status().isTooManyRequests());
+            statuses.add(mockMvc.perform(get("/probe/" + UUID.randomUUID()).with(fromPeer(peer))).andReturn().getResponse().getStatus());
         }
+        RateLimitTestSupport.assertStayedOnSharedBuckets(meterRegistry, buckets);
+        assertEquals(List.of(429, 429, 429, 429, 429), statuses);
 
         assertEquals(0, meterRegistry.find("rate.limit.exceeded.total").tagKeys("path").counters().size(),
                 "the raw URI must not be a tag");

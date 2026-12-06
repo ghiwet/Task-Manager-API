@@ -513,8 +513,12 @@ throttled, and it's cleared once Redis is back. The fallback warning names the e
 Redis error can quote a key like `user:<name>`). Registration has its own Redis
 bucket (Bucket4j fixes a bucket's limit when its key is created, so it can't share the 60/min one). The
 connect and every Redis command time out after 1s, commands are rejected while disconnected, and a request
-that finds another one connecting falls back instead of waiting, so a hung Redis never blocks request
-threads.
+that finds another one connecting waits up to 1s for it and then shares its connection (so requests at
+startup don't split a caller's count onto a fallback bucket). That wait only happens while the first
+connection is made, so a hung Redis costs a request thread a second at most, once. Every request served
+from a fallback bucket increments `rate_limit_fallback_total{reason}` (`connecting`, `degraded`,
+`failure`); alert `RateLimiterConnectFallbacks` fires when `connecting` fallbacks persist for 10m, which
+the degraded gauge can't show.
 After a failure Redis is skipped for 10s, then a single request retries it while the rest stay on the
 fallback, so an outage doesn't add a timeout to every request. Anonymous IPv6 callers are keyed by their
 /64, so rotating addresses within it doesn't buy fresh buckets. The `rate_limit_backend_degraded` gauge

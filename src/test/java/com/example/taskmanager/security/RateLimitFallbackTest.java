@@ -150,6 +150,19 @@ class RateLimitFallbackTest {
         signIn("gina");
         assertThat(call("GET", "/api/v1/tasks")).isEqualTo(200);
         assertThat(degraded()).isEqualTo(0.0);
+        assertThat(meters.counter("rate.limit.fallback.total", "reason", "connecting").count()).isEqualTo(1.0);
+    }
+
+    // Every request served from a per-instance bucket is counted by reason, so a split count is visible.
+    @Test
+    void fallbackRequestsAreCountedByReason() throws Exception {
+        reset(backend);
+        when(backend.tryConsume(anyString(), anyInt())).thenThrow(new IllegalStateException("redis down"));
+        signIn("hank");
+        call("GET", "/api/v1/tasks"); // fails over: "failure"
+        call("GET", "/api/v1/tasks"); // within the back-off: "degraded"
+        assertThat(meters.counter("rate.limit.fallback.total", "reason", "failure").count()).isEqualTo(1.0);
+        assertThat(meters.counter("rate.limit.fallback.total", "reason", "degraded").count()).isEqualTo(1.0);
     }
 
     // Flooding the map with new keys trims the fullest buckets, never an exhausted (throttled) one.

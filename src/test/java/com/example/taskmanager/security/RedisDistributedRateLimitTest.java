@@ -6,6 +6,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.mock.env.MockEnvironment;
 import org.testcontainers.containers.GenericContainer;
 
@@ -37,11 +39,7 @@ class RedisDistributedRateLimitTest {
 
     @Test
     void limitIsSharedAcrossInstances() {
-        MockEnvironment environment = new MockEnvironment()
-                .withProperty("spring.data.redis.host", redis.getHost())
-                .withProperty("spring.data.redis.port", String.valueOf(redis.getMappedPort(6379)))
-                .withProperty("spring.data.redis.username", TestcontainersConfig.REDIS_USER)
-                .withProperty("spring.data.redis.password", TestcontainersConfig.REDIS_PASSWORD);
+        MockEnvironment environment = environment();
         RateLimiterBackend instanceA = new RateLimiterBackend(environment);
         RateLimiterBackend instanceB = new RateLimiterBackend(environment);
         try {
@@ -65,15 +63,82 @@ class RedisDistributedRateLimitTest {
         }
     }
 
+    // A request that arrives while another connects waits for that connect and uses its connection (the
+    // shared bucket), instead of splitting the caller's count onto a fallback bucket.
+    @Test
+    void requestDuringAConnectWaitsForItAndSharesTheBucket() throws Exception {
+        RateLimiterBackend backend = new RateLimiterBackend(environment());
+        backend.connectWait = Duration.ofSeconds(30); // no race with a cold connect on a slow runner
+        CountDownLatch held = new CountDownLatch(1);
+        AtomicReference<Throwable> connectorError = new AtomicReference<>();
+        Thread connector = new Thread(() -> {
+            backend.connectLock.lock(); // a connect in progress...
+            held.countDown();
+            try {
+                while (!backend.connectLock.hasQueuedThreads()) {
+                    Thread.onSpinWait(); // until the request below is waiting for it
+                }
+                backend.probe(); // ...that completes (the lock is reentrant)
+            } catch (Throwable e) {
+                connectorError.set(e);
+            } finally {
+                backend.connectLock.unlock();
+            }
+        });
+        try {
+            connector.start();
+            held.await();
+            assertThat(backend.tryConsume("user:during-connect", 1).isConsumed()).isTrue();
+            connector.join();
+            assertThat(connectorError.get()).as("connector thread").isNull();
+            assertThat(backend.tryConsume("user:during-connect", 1).isConsumed()).as("same Redis bucket").isFalse();
+        } finally {
+            backend.shutdown();
+        }
+    }
+
+    // A connect that hangs longer than the wait still falls back quickly, rather than queueing requests.
+    @Test
+    void requestDuringAHungConnectGivesUpWithinTheTimeout() throws Exception {
+        RateLimiterBackend backend = new RateLimiterBackend(environment());
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Thread connector = new Thread(() -> {
+            backend.connectLock.lock();
+            held.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } finally {
+                backend.connectLock.unlock();
+            }
+        });
+        try {
+            connector.start();
+            held.await();
+            assertTimeoutPreemptively(Duration.ofSeconds(3), () -> assertThatThrownBy(() -> backend.tryConsume("user:hung-connect", 1))
+                    .isInstanceOf(RateLimiterBackend.ConnectingException.class));
+        } finally {
+            release.countDown();
+            connector.join();
+            backend.shutdown();
+        }
+    }
+
+    private static MockEnvironment environment() {
+        return new MockEnvironment()
+                .withProperty("spring.data.redis.host", redis.getHost())
+                .withProperty("spring.data.redis.port", String.valueOf(redis.getMappedPort(6379)))
+                .withProperty("spring.data.redis.username", TestcontainersConfig.REDIS_USER)
+                .withProperty("spring.data.redis.password", TestcontainersConfig.REDIS_PASSWORD);
+    }
+
     // A refused credential must surface as an exception, so RateLimitFilter falls back to local
     // limits (threat #15) instead of a swallowed error reading as "allowed".
     @Test
     void refusedCredentialThrowsSoTheFilterCanFallBack() {
-        MockEnvironment environment = new MockEnvironment()
-                .withProperty("spring.data.redis.host", redis.getHost())
-                .withProperty("spring.data.redis.port", String.valueOf(redis.getMappedPort(6379)))
-                .withProperty("spring.data.redis.username", TestcontainersConfig.REDIS_USER)
-                .withProperty("spring.data.redis.password", "not-the-password");
+        MockEnvironment environment = environment().withProperty("spring.data.redis.password", "not-the-password");
         RateLimiterBackend backend = new RateLimiterBackend(environment);
         try {
             assertThatThrownBy(() -> backend.tryConsume("user:wrong-credential", 5))
@@ -87,11 +152,7 @@ class RedisDistributedRateLimitTest {
     // request thread, so the filter can fall back (threat #15).
     @Test
     void hungRedisTimesOutInsteadOfBlocking() {
-        MockEnvironment environment = new MockEnvironment()
-                .withProperty("spring.data.redis.host", redis.getHost())
-                .withProperty("spring.data.redis.port", String.valueOf(redis.getMappedPort(6379)))
-                .withProperty("spring.data.redis.username", TestcontainersConfig.REDIS_USER)
-                .withProperty("spring.data.redis.password", TestcontainersConfig.REDIS_PASSWORD);
+        MockEnvironment environment = environment();
         RateLimiterBackend backend = new RateLimiterBackend(environment);
         var docker = redis.getDockerClient();
         try {
