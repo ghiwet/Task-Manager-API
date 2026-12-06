@@ -1,0 +1,31 @@
+# Threat #49: the task-manager Application deploys only this repo, only into the task-manager namespace,
+# and only the namespaced kinds the chart and the SealedSecrets render. No cluster-scoped resources, and no
+# plain Secrets (the app's come from SealedSecrets, unsealed by the controller). Applied by Terraform.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: task-manager
+  namespace: argocd
+spec:
+  description: Task Manager API (helm/task-manager + argocd/secrets)
+  sourceRepos:
+    - https://github.com/ghiwet/Task-Manager-API
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: task-manager
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: batch
+      kind: Job
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: bitnami.com
+      kind: SealedSecret

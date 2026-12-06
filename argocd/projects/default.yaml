@@ -1,0 +1,12 @@
+# Threat #49: Argo CD's built-in "default" project allows any repo, any destination and any kind. Emptied
+# so nothing can deploy through it; every Application must name a scoped project (task-manager.yaml).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist: []

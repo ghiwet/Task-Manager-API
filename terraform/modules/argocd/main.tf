@@ -30,6 +30,18 @@ resource "helm_release" "argocd" {
     name  = "configs.params.server\\.insecure"
     value = "true"
   }
+
+  # Threat #49: no built-in admin login (its bcrypt hash would sit in argocd-secret as a standing
+  # credential with full access) and no default role. Without SSO, Argo CD is used through cluster
+  # access: kubectl, or `argocd --core`, which talks to the Kubernetes API with the caller's kubeconfig.
+  set {
+    name  = "configs.cm.admin\\.enabled"
+    value = "false"
+  }
+  set {
+    name  = "configs.rbac.policy\\.default"
+    value = ""
+  }
 }
 
 # Threat #49: delete the initial admin secret right after install so the one-time bootstrap

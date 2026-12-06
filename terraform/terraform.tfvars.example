@@ -8,3 +8,5 @@ kafka_app_password = "change-me-to-16-plus-chars"
 redis_password = "change-me-to-16-plus-chars"
 # Must match SPRING_ELASTICSEARCH_PASSWORD in argocd/secrets/task-manager-sealedsecret.yaml (16+ of [A-Za-z0-9_-]).
 elasticsearch_app_password = "change-me-to-16-plus-chars"
+# Keycloak master-realm bootstrap admin (16+ of [A-Za-z0-9_-]); reach the console via kubectl port-forward.
+keycloak_admin_password = "change-me-to-16-plus-chars"

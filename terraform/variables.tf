@@ -52,3 +52,14 @@ variable "elasticsearch_app_password" {
     error_message = "elasticsearch_app_password must be at least 16 characters of letters, digits, '_' or '-'."
   }
 }
+
+variable "keycloak_admin_password" {
+  description = "Password of the Keycloak bootstrap admin (master realm, threat #8); no default (gitignored terraform.tfvars)."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,}$", var.keycloak_admin_password))
+    error_message = "keycloak_admin_password must be at least 16 characters of letters, digits, '_' or '-'."
+  }
+}

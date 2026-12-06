@@ -293,10 +293,15 @@ The Postgres owner (Flyway) password and the app's Kafka SCRAM password have no 
 SealedSecret's `SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG` (re-seal if you choose new ones; see "Secrets" below).
 Terraform seeds the broker's `taskmanager-app` credential from a Secret, not an inline value. Likewise
 `redis_password` and `elasticsearch_app_password` must match the app SealedSecret's
-`SPRING_DATA_REDIS_PASSWORD` and `SPRING_ELASTICSEARCH_PASSWORD`.
+`SPRING_DATA_REDIS_PASSWORD` and `SPRING_ELASTICSEARCH_PASSWORD`. `keycloak_admin_password` is Keycloak's
+master-realm bootstrap admin (threat #8): it reaches the pod through a Secret. Keycloak has no ingress and its
+NetworkPolicy admits only the app pod, so the console is reachable from that pod and through
+`kubectl -n task-manager port-forward svc/keycloak 8084:8080`; the master realm has no brute-force protection,
+so make the password long and random (the example's rule is 16+ characters). Compose's dev Keycloak keeps
+admin/admin but listens on 127.0.0.1 only.
 ```bash
 cd terraform
-cp terraform.tfvars.example terraform.tfvars   # then set the four passwords (see above)
+cp terraform.tfvars.example terraform.tfvars   # then set the five passwords (see above)
 terraform init
 
 # 1. create just the cluster
@@ -347,12 +352,16 @@ flowchart LR
     SVC -.-> APP
 ```
 
-Open the Argo CD UI to watch it sync:
+Argo CD has no login of its own (threat #49): the built-in admin account is disabled, no default role is
+granted, and the initial admin secret is deleted after install. Use it with your cluster access instead:
 ```bash
-kubectl -n argocd port-forward svc/argocd-server 8083:80    # then http://localhost:8083
-# user: admin — initial password:
-kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
+kubectl -n argocd get applications                       # sync / health
+kubectl config set-context --current --namespace argocd  # argocd --core reads the context's namespace
+argocd app get task-manager --core                       # argocd CLI over the Kubernetes API (your kubeconfig)
 ```
+The `task-manager` Application runs in the `task-manager` AppProject (`argocd/projects/`): this repo only,
+the `task-manager` namespace only, and only the kinds the chart and SealedSecrets render (no cluster-scoped
+resources, no plain Secrets). The built-in `default` project is emptied, so nothing deploys through it.
 
 ### 🔐 Secrets (Sealed Secrets)
 Real secrets are never committed in plaintext. In the GitOps flow the Argo CD Application sets the

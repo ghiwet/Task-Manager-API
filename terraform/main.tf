@@ -59,8 +59,16 @@ module "backing_services" {
 
   redis_password             = var.redis_password
   elasticsearch_app_password = var.elasticsearch_app_password
+  keycloak_admin_password    = var.keycloak_admin_password
   redis_config_dir           = "${path.root}/../redis"
   elasticsearch_config_dir   = "${path.root}/../elasticsearch"
+}
+
+# Threat #49: the scoped task-manager AppProject, and the emptied built-in default project.
+resource "kubectl_manifest" "argocd_projects" {
+  for_each   = fileset("${path.root}/../argocd/projects", "*.yaml")
+  depends_on = [module.argocd]
+  yaml_body  = file("${path.root}/../argocd/projects/${each.value}")
 }
 
 # Bootstrap the Argo CD Application (a CRD instance) — a multi-source app that syncs both the Helm
@@ -69,6 +77,8 @@ module "backing_services" {
 # and SealedSecret at the commit SHAs pinned in the file; changing them (a release, a secret rotation) is
 # an edit plus terraform apply, so a push alone deploys nothing (threat #42).
 resource "kubectl_manifest" "task_manager_app" {
-  depends_on = [module.argocd, module.sealed_secrets, module.backing_services]
-  yaml_body  = file("${path.root}/../argocd/applications/task-manager.yaml")
+  depends_on = [module.argocd, module.sealed_secrets, module.backing_services, kubectl_manifest.argocd_projects]
+  # Delete waits for the cascade finalizer, so a destroy can't remove the project first and strand it.
+  wait      = true
+  yaml_body = file("${path.root}/../argocd/applications/task-manager.yaml")
 }

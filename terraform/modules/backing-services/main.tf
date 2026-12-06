@@ -576,6 +576,21 @@ resource "kubernetes_config_map" "keycloak_realm" {
   }
 }
 
+# Threat #8: the master realm's bootstrap admin password comes from a Secret (gitignored tfvars), not a
+# literal. Keycloak has no ingress here and its NetworkPolicy admits only the app pod (which can reach
+# /admin too: a NetworkPolicy can't filter paths), so the console is reachable from that pod and through
+# kubectl port-forward. The master realm has no brute-force protection, so the password must be long and
+# random. Expose only /realms/* (and /resources/*) if it ever gets an ingress.
+resource "kubernetes_secret" "keycloak_admin" {
+  metadata {
+    name      = "keycloak-admin"
+    namespace = var.namespace
+  }
+  data = {
+    KC_BOOTSTRAP_ADMIN_PASSWORD = var.keycloak_admin_password
+  }
+}
+
 resource "kubernetes_deployment" "keycloak" {
   metadata {
     name      = "keycloak"
@@ -588,7 +603,11 @@ resource "kubernetes_deployment" "keycloak" {
     strategy { type = "Recreate" }
     selector { match_labels = local.keycloak }
     template {
-      metadata { labels = local.keycloak }
+      metadata {
+        labels = local.keycloak
+        # A new admin password restarts the pod (its realm is in-memory, so it bootstraps again).
+        annotations = { "task-manager/keycloak-admin-version" = kubernetes_secret.keycloak_admin.metadata[0].resource_version }
+      }
       spec {
         container {
           name  = "keycloak"
@@ -603,12 +622,17 @@ resource "kubernetes_deployment" "keycloak" {
             value = "-XX:MaxRAMPercentage=50 -XX:InitialRAMPercentage=25"
           }
           env {
-            name  = "KEYCLOAK_ADMIN"
+            name  = "KC_BOOTSTRAP_ADMIN_USERNAME"
             value = "admin"
           }
           env {
-            name  = "KEYCLOAK_ADMIN_PASSWORD"
-            value = "admin"
+            name = "KC_BOOTSTRAP_ADMIN_PASSWORD"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret.keycloak_admin.metadata[0].name
+                key  = "KC_BOOTSTRAP_ADMIN_PASSWORD"
+              }
+            }
           }
           port { container_port = 8080 }
           volume_mount {

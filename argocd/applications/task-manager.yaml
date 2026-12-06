@@ -13,7 +13,7 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io   # cascade-delete synced resources when the App is removed
 spec:
-  project: default
+  project: task-manager            # scoped to this repo, namespace and kinds (argocd/projects, threat #49)
   sources:
     # The app's Secret, decrypted from the committed SealedSecret (annotated sync-wave "-1", so it
     # syncs and the controller unseals it before the app pods that consume it via envFrom).
