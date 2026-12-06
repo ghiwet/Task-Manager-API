@@ -101,4 +101,4 @@ jobs:
       - name: Test Prometheus rules
         run: |
           docker run --rm --entrypoint sh -v "$PWD/observability/prometheus/rules:/rules" \
-            prom/prometheus:v3.4.1@sha256:9abc6cf6aea7710d163dbb28d8eeb7dc5baef01e38fa4cd146a406dd9f07f70d -c 'promtool check rules /rules/*.rules.yml && promtool test rules /rules/*.rules.test.yml'
+            prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06 -c 'promtool check rules /rules/*.rules.yml && promtool test rules /rules/*.rules.test.yml'
