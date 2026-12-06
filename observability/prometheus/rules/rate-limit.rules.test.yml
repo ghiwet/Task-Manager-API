@@ -32,3 +32,50 @@ tests:
       - eval_time: 9m
         alertname: RateLimiterDegraded
         exp_alerts: []
+
+  # Connect-time fallbacks for 20m+ while the backend never reads degraded: fires after 10m.
+  - interval: 1m
+    input_series:
+      - series: 'rate_limit_fallback_total{job="task-manager-api", instance="app-1:8091", reason="connecting"}'
+        values: '0+1x30'
+      - series: 'rate_limit_backend_degraded{job="task-manager-api", instance="app-1:8091"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RateLimiterConnectFallbacks
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: RateLimiterConnectFallbacks
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              job: task-manager-api
+              instance: app-1:8091
+            exp_annotations:
+              summary: "Rate limit requests falling back while connecting to Redis (app-1:8091)"
+              description: "For 10m some requests found the Redis connection still being made and used per-instance buckets. Check Redis latency (connect + AUTH must finish within 1s)."
+
+  # A single startup fallback (counter steps once, then flat) never alerts.
+  - interval: 1m
+    input_series:
+      - series: 'rate_limit_fallback_total{job="task-manager-api", instance="app-1:8091", reason="connecting"}'
+        values: '0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: RateLimiterConnectFallbacks
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RateLimiterConnectFallbacks
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: RateLimiterConnectFallbacks
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: RateLimiterConnectFallbacks
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: RateLimiterConnectFallbacks
+        exp_alerts: []
+      - eval_time: 29m
+        alertname: RateLimiterConnectFallbacks
+        exp_alerts: []

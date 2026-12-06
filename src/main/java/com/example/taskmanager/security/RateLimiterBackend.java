@@ -21,6 +21,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -29,8 +30,11 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * The Redis connection is established lazily and rebuilt on demand, so the app boots even when Redis
  * is down. The connect and every command have a 1s timeout, commands are rejected while disconnected,
- * and a request that finds another one connecting doesn't wait for it, so a hung or unreachable Redis
- * throws quickly instead of blocking request threads; callers treat a thrown
+ * and a request that finds another one connecting waits up to 1s for it and then uses its connection, so
+ * requests at startup share the Redis buckets too. A connect can take longer (connect plus handshake);
+ * such waiters give up and fall back. The wait only happens while the first connection is being made
+ * (it's never rebuilt), so a hung Redis costs a request thread at most a second once, then a failed
+ * connect switches everyone to the fallback without waiting; callers treat a thrown
  * exception as "backend unavailable" and fall back to {@link LocalRateLimiter} (threat #15). Bucket
  * keys carry a TTL (refill window) so stale entries expire on their own — no cleanup job needed.
  *
@@ -47,7 +51,10 @@ public class RateLimiterBackend {
     private volatile RedisClient redisClient;
     private volatile LettuceBasedProxyManager<String> proxyManager;
     private volatile StatefulRedisConnection<String, byte[]> connection;
-    private final ReentrantLock connectLock = new ReentrantLock();
+    // Package-private for tests that hold it to simulate a connect in progress.
+    final ReentrantLock connectLock = new ReentrantLock();
+    // How long a request waits for another's connect; package-private so a test can widen it.
+    volatile Duration connectWait = COMMAND_TIMEOUT;
 
     public RateLimiterBackend(Environment environment) {
         this.environment = environment;
@@ -77,10 +84,8 @@ public class RateLimiterBackend {
         if (local != null) {
             return local;
         }
-        // Another thread is already connecting: don't queue behind its connect timeout; throwing lets
-        // the caller use the fallback limits right away.
         if (!connectLock.tryLock()) {
-            throw new ConnectingException();
+            return awaitConnectInProgress();
         }
         try {
             if (this.proxyManager == null) {
@@ -111,6 +116,31 @@ public class RateLimiterBackend {
         }
     }
 
+    /**
+     * Another thread is connecting: wait for it (up to {@link #connectWait}) and use its connection,
+     * so a request at startup doesn't split a caller's count onto a fallback bucket. A connect that takes
+     * longer, or fails, throws {@link ConnectingException}; this thread never starts a second connect.
+     */
+    private LettuceBasedProxyManager<String> awaitConnectInProgress() {
+        try {
+            if (!connectLock.tryLock(connectWait.toMillis(), TimeUnit.MILLISECONDS)) {
+                throw new ConnectingException();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ConnectingException();
+        }
+        try {
+            LettuceBasedProxyManager<String> connected = this.proxyManager;
+            if (connected == null) {
+                throw new ConnectingException(); // the other connect failed; its caller recorded that
+            }
+            return connected;
+        } finally {
+            connectLock.unlock();
+        }
+    }
+
     private RedisURI redisUri() {
         RedisURI.Builder uri = RedisURI.builder()
                 .withHost(environment.getProperty("spring.data.redis.host", "localhost"))
@@ -132,7 +162,7 @@ public class RateLimiterBackend {
         return uri.build();
     }
 
-    /** Another request is connecting; not a Redis failure, so callers fall back without degrading. */
+    /** Another request is still connecting after the wait; not a Redis failure, so callers fall back without degrading. */
     static final class ConnectingException extends IllegalStateException {
         ConnectingException() {
             super("Redis connection for rate limiting is being established");

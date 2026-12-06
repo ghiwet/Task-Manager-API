@@ -2,6 +2,7 @@ package com.example.taskmanager.security;
 
 import com.example.taskmanager.AbstractIntegrationTest;
 import com.example.taskmanager.TestcontainersConfig;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -14,6 +15,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,14 +40,23 @@ class ForwardedHeaderTrustTest extends AbstractIntegrationTest {
     @Autowired
     private Environment environment;
 
+    @Autowired
+    private MeterRegistry meterRegistry;
+
     @Test
     void loopbackPeerCannotSpoofItsIpByDefault() throws Exception {
         int apiPort = environment.getRequiredProperty("local.server.port", Integer.class);
 
+        var before = RateLimitTestSupport.snapshot(meterRegistry);
+        List<Integer> allowed = new ArrayList<>();
         for (int i = 0; i < 3; i++) {
-            assertThat(getLogin(apiPort).statusCode()).isNotEqualTo(429);
+            allowed.add(getLogin(apiPort).statusCode());
         }
-        assertThat(getLogin(apiPort).statusCode()).as("rotated X-Forwarded-For is ignored").isEqualTo(429);
+        int limited = getLogin(apiPort).statusCode();
+        // Every request on the shared Redis bucket first, else the counts below can't add up.
+        RateLimitTestSupport.assertStayedOnSharedBuckets(meterRegistry, before);
+        assertThat(allowed).doesNotContain(429);
+        assertThat(limited).as("rotated X-Forwarded-For is ignored").isEqualTo(429);
     }
 
     private HttpResponse<String> getLogin(int port) throws Exception {

@@ -2,6 +2,7 @@ package com.example.taskmanager.security;
 
 import com.example.taskmanager.config.RateLimitProperties;
 import io.github.bucket4j.ConsumptionProbe;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.FilterChain;
@@ -48,6 +49,10 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final MeterRegistry meterRegistry;
     // 0 while Redis is healthy; otherwise the time (millis) after which one request may retry it.
     private final AtomicLong degradedUntil = new AtomicLong();
+    // rate.limit.fallback.total by reason, built once: fallback is the hot path during an outage.
+    private final Counter fallbackConnecting;
+    private final Counter fallbackDegraded;
+    private final Counter fallbackFailure;
     private final Clock clock;
 
     static final Duration RETRY_BACKEND_AFTER = Duration.ofSeconds(10);
@@ -65,6 +70,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         this.backend = backend;
         this.fallback = fallback;
         this.meterRegistry = meterRegistry;
+        this.fallbackConnecting = fallbackCounter(meterRegistry, "connecting");
+        this.fallbackDegraded = fallbackCounter(meterRegistry, "degraded");
+        this.fallbackFailure = fallbackCounter(meterRegistry, "failure");
         Gauge.builder("rate.limit.backend.degraded", degradedUntil, d -> d.get() == 0 ? 0 : 1)
                 .description("1 while rate limiting runs on per-instance fallback buckets")
                 .register(meterRegistry);
@@ -143,7 +151,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             long now = clock.millis();
             long retryClaim = now + RETRY_BACKEND_AFTER.toMillis();
             if (now < until || !degradedUntil.compareAndSet(until, retryClaim)) {
-                return fallback.tryConsume(key, limit);
+                return fallback(key, limit, fallbackDegraded);
             }
             claimed = retryClaim;
         }
@@ -152,11 +160,17 @@ public class RateLimitFilter extends OncePerRequestFilter {
             markHealthy(claimed);
             return probe;
         } catch (RateLimiterBackend.ConnectingException ex) {
-            return fallback.tryConsume(key, limit); // another request is connecting; not a failure
+            return fallback(key, limit, fallbackConnecting); // another request is still connecting; not a failure
         } catch (Exception ex) {
             markFailed(ex);
-            return fallback.tryConsume(key, limit);
+            return fallback(key, limit, fallbackFailure);
         }
+    }
+
+    // Every request served from a per-instance bucket, by reason: such requests don't share the Redis count.
+    private ConsumptionProbe fallback(String key, int limit, Counter reason) {
+        reason.increment();
+        return fallback.tryConsume(key, limit);
     }
 
     /**
@@ -177,6 +191,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
         } catch (Exception ex) {
             markFailed(ex);
         }
+    }
+
+    private static Counter fallbackCounter(MeterRegistry registry, String reason) {
+        return Counter.builder("rate.limit.fallback.total").tag("reason", reason)
+                .description("Requests served from per-instance fallback buckets").register(registry);
     }
 
     private void markHealthy(long claimed) {
