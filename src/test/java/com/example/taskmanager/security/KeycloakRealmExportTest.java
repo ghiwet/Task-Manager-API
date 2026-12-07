@@ -26,6 +26,10 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  *       any page on that origin (an open redirect or injected page there could take them), and a web
  *       origin {@code *} lets any site read token responses. Public clients must use the code flow with
  *       PKCE S256 only: no implicit flow, password grant or service account.</li>
+ *   <li>Threat #6: the API trusts the token's {@code tenant_id} and {@code preferred_username}, so a user who
+ *       could edit either in the account console could hop tenants or take over another user's tasks. Only
+ *       admins may edit {@code tenant_id}, unmanaged attributes can't be user-edited, and usernames can't be
+ *       changed.</li>
  *   <li>Threat #4: the SPA keeps tokens in memory; access tokens live 5 minutes at most and each refresh
  *       token works once (rotation), so a token lifted from the page is short-lived and a replayed refresh
  *       token is refused.</li>
@@ -33,9 +37,26 @@ import static org.assertj.core.api.Assertions.assertThatCode;
  */
 class KeycloakRealmExportTest {
 
-    private static final JsonNode REALM = new JsonMapper()
+    private static final JsonMapper JSON = new JsonMapper();
+    private static final JsonNode REALM = JSON
             .readTree(Path.of("keycloak/realm-export.json").toFile())
             .get(0);
+
+    @Test
+    void usersCannotEditTheirTenantOrUsername() {
+        JsonNode profile = userProfile();
+        JsonNode tenant = attribute(profile, "tenant_id");
+        assertThat(tenant).as("tenant_id is a managed user-profile attribute").isNotNull();
+        assertThat(values(tenant.path("permissions").path("edit"))).as("who may edit tenant_id").containsExactly("admin");
+        assertThat(values(tenant.path("permissions").path("view"))).as("who may view tenant_id").containsExactly("admin");
+        // ENABLED would let users edit any attribute the profile doesn't declare (ADMIN_EDIT/ADMIN_VIEW don't).
+        assertThat(profile.path("unmanagedAttributePolicy").asString("")).as("unmanaged attribute policy").isNotEqualTo("ENABLED");
+        // preferred_username identifies a task's owner: users may not rename themselves, register (choosing a
+        // name a deleted user had), or turn their editable email into their username.
+        assertThat(REALM.path("editUsernameAllowed").asBoolean(false)).as("users may rename themselves").isFalse();
+        assertThat(REALM.path("registrationAllowed").asBoolean(false)).as("self-registration").isFalse();
+        assertThat(REALM.path("registrationEmailAsUsername").asBoolean(false)).as("email as username").isFalse();
+    }
 
     @Test
     void identityProvidersDoNotTrustUnverifiedEmail() {
@@ -120,6 +141,30 @@ class KeycloakRealmExportTest {
         assertThat(REALM.path("accessTokenLifespan").asInt(Integer.MAX_VALUE)).as("access token seconds").isBetween(1, 300);
         assertThat(REALM.path("revokeRefreshToken").asBoolean(false)).as("refresh token rotation").isTrue();
         assertThat(REALM.path("refreshTokenMaxReuse").asInt(-1)).as("refresh token reuse").isZero();
+    }
+
+    // The declarative user profile (Keycloak stores it as a JSON string in a component's config).
+    private static JsonNode userProfile() {
+        JsonNode components = REALM.path("components").path("org.keycloak.userprofile.UserProfileProvider");
+        assertThat(components.size()).as("user profile component").isEqualTo(1);
+        JsonNode config = components.get(0).path("config").path("kc.user.profile.config");
+        assertThat(config.isArray() && !config.isEmpty()).as("kc.user.profile.config in the user profile component").isTrue();
+        return JSON.readTree(config.get(0).asString());
+    }
+
+    private static JsonNode attribute(JsonNode profile, String name) {
+        for (JsonNode attribute : profile.path("attributes")) {
+            if (name.equals(attribute.path("name").asString())) {
+                return attribute;
+            }
+        }
+        return null;
+    }
+
+    private static List<String> values(JsonNode array) {
+        List<String> values = new ArrayList<>();
+        array.forEach(v -> values.add(v.asString()));
+        return values;
     }
 
     private static JsonNode client(String clientId) {
