@@ -680,6 +680,11 @@ JWT  tenant_id claim
   → RLS policy              (USING / WITH CHECK: tenant_id = current_setting('app.current_tenant'))
 ```
 
+Every relation the app's `app_rls` role can reach is a table with RLS enabled and a policy; it owns nothing,
+gets no automatic grants on new tables (each migration grants what the app needs), and can't touch Flyway's
+history (`V17`; `AppRolePrivilegesMigrationTest` fails otherwise, including on views and column grants).
+`app_user_roles` has no `tenant_id`, so its policy makes a role row visible and writable only if its user is.
+
 The tenant comes from a custom `tenant_id` claim, added in Keycloak via a user attribute and a protocol
 mapper (see `keycloak/realm-export.json`). `current_setting('app.current_tenant', true)` returns `NULL`
 when unset, so a missing tenant context matches **no rows** (default deny) rather than erroring.
