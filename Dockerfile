@@ -1,15 +1,17 @@
-# Temurin JDK base, pinned by digest (threat #48); Dependabot bumps tag and digest together.
-FROM eclipse-temurin:25.0.5.1_2-jdk@sha256:eb239215d8ac266fa3bee3a79b24274dcfb53ce7e762d24d2147685435b1aaec
+# Temurin JRE base (no compiler or JDK tools at runtime), pinned by digest (threat #48); Dependabot bumps
+# tag and digest together.
+FROM eclipse-temurin:25.0.5.1_2-jre@sha256:9d77fb5aea608a432ba5d27f56955e785b8f7f2f646672f702d1c662d4de556c
 
-# Set working directory inside container
 WORKDIR /app
 
-# Copy the built jar from your local machine to the container
-# Make sure you build your app first using `./mvnw clean package` or `./gradlew build`
+# Build the jar first (./mvnw clean package). Owned by root and read-only to the app user.
 COPY target/*.jar app.jar
 
-# Expose the port your Spring Boot app listens on (default 8080)
+# Run as the base image's unprivileged user (ubuntu, uid 1000, the uid Helm's securityContext sets), not
+# root, under plain docker/compose too. Numeric, so Kubernetes' runAsNonRoot can verify it. No RUN steps:
+# the multi-arch release builds arm64 without emulation.
+USER 1000:1000
+
 EXPOSE 8080
 
-# Run the jar file
 ENTRYPOINT ["java","-jar","app.jar"]

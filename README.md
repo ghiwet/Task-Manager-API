@@ -213,6 +213,11 @@ git tag v1.3.0 && git push origin v1.3.0   # → ghcr.io/ghiwet/task-manager-api
   (`compose_file`; `*_image` variables only override) and `TestcontainersConfig.composeImage` reads it, so
   Dependabot's `docker-compose` bump (and `docker` for the Dockerfile) moves local dev, tests and kind
   together.
+- **App image:** a Temurin **JRE** base (no compiler or JDK tools) running as the unprivileged uid 1000
+  (numeric `USER`, so Kubernetes' `runAsNonRoot` verifies it, and the uid Helm's `securityContext` sets), under
+  plain docker/compose too; no `RUN` steps, so the arm64 release builds without emulation
+  (`ContainerImageTest`). Without `jcmd`/`jstack` in the image, debug a pod with an ephemeral JDK container:
+  `kubectl debug -it <pod> --image=eclipse-temurin:25-jdk --target=task-manager -- jcmd 1 Thread.print`.
 - **Guards:** `WorkflowHardeningTest` and `ImagePinningTest` fail the build on an unpinned action or
   image, a widened token, a risky trigger, a persisted checkout token, an expression in `run:`, or a
   Terraform/Testcontainers image that stops coming from compose's pins.

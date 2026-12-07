@@ -27,7 +27,8 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      # Threat #51: pod hardening. runAsUser is an arbitrary non-root UID (base image has no named one).
+      # Threat #51: pod hardening. uid/gid 1000 is the base image's unprivileged user, the Dockerfile's USER
+      # (ContainerImageTest keeps them equal).
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
