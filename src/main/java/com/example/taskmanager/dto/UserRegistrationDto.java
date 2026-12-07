@@ -21,7 +21,8 @@ public class UserRegistrationDto {
     private String username;
 
     @NotBlank
-    @Size(min = 8, max = 128)
+    @Size(min = 8, max = MaxUtf8Bytes.BCRYPT) // chars <= bytes, so this bounds the input before the byte check
+    @MaxUtf8Bytes(MaxUtf8Bytes.BCRYPT) // BCrypt's input limit; longer would be a 500 from the encoder
     @Pattern(
             regexp = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[^a-zA-Z0-9]).+$",
             message = "Password must contain an uppercase letter, a lowercase letter, a digit and a special character"
