@@ -911,6 +911,14 @@ the SPA's tokens carry the `tenant_id` claim, so RLS scopes results to the signe
 > showcase. The backend is the star.
 
 ## 🔗 API Endpoints
+Least privilege, deny by default: a valid token without a role gets 403 on every `/api/**` call. `ROLE_USER`
+reaches the personal endpoints (own tasks, search, `/users/me`, the assistant); `ROLE_ADMIN` reaches the admin
+endpoints (`/tasks/all`, `/tasks/search/all`, listing and deleting users, the audit log), enforced at the URL and
+again by `@PreAuthorize`; deleting a task, registering and updating a user accept either. A Keycloak user needs
+the `USER` realm role to use the API (`ApiRoleRequiredTest`, `AuthorizationMatrixTest`). Passwords are 8 to 72
+characters and at most 72 bytes in UTF-8: BCrypt's input limit, enforced at validation so a longer one is a 400
+rather than an encoder error.
+
 ### 🔨 Task Endpoints
 ```
 GET    /api/v1/tasks           — list own tasks (paginated: ?page=0&size=20)

@@ -114,11 +114,19 @@ public class WebSecurityConfig {
                 .headers(this::securityHeaders)
                 .addFilterAfter(tenantFilter, BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(rateLimitFilter, BearerTokenAuthenticationFilter.class)
+                // Least privilege, deny by default: a token without a role gets nothing. Admin endpoints need
+                // ROLE_ADMIN here and in @PreAuthorize; personal endpoints (own tasks, search, /me, the assistant)
+                // need ROLE_USER, so an ADMIN-only account reaches the admin endpoints and nothing personal.
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/api/v1/tasks/**").hasAuthority("ROLE_USER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/tasks/all", "/api/v1/tasks/search/all", "/api/v1/users")
+                                .hasAuthority("ROLE_ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/users/**").hasAuthority("ROLE_ADMIN")
+                        .requestMatchers("/api/v1/audit/**").hasAuthority("ROLE_ADMIN")
+                        // Own task or (admin) any in the tenant; self-service or (admin) another user's account.
                         .requestMatchers(HttpMethod.DELETE, "/api/v1/tasks/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
-                        .requestMatchers("/api/v1/assistant/**").hasAuthority("ROLE_USER")
-                        .anyRequest().authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/users/register").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/users/**").hasAnyAuthority("ROLE_USER", "ROLE_ADMIN")
+                        .anyRequest().hasAuthority("ROLE_USER")
                 )
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> jwt
