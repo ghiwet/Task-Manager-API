@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 class CorsOriginValidationTest {
 
-    private final WebSecurityConfig config = new WebSecurityConfig(null, null);
+    private final WebSecurityConfig config = new WebSecurityConfig(null, null, "");
 
     @ParameterizedTest
     @ValueSource(strings = {"*", "https://*.example.com", "null", "http://localhost:5173/", "http://localhost:5173/app",

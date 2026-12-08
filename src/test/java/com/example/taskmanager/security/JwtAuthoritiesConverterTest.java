@@ -17,7 +17,7 @@ class JwtAuthoritiesConverterTest {
 
     // The filters are only used inside securityFilterChain, not by jwtAuthenticationConverter().
     private final JwtAuthenticationConverter converter =
-            new WebSecurityConfig(null, null).jwtAuthenticationConverter();
+            new WebSecurityConfig(null, null, "").jwtAuthenticationConverter();
 
     private Jwt.Builder baseJwt() {
         return Jwt.withTokenValue("token").header("alg", "none").subject("user1");

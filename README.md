@@ -685,7 +685,11 @@ Every response sets defensive HTTP headers via the Spring Security `headers()` D
 - `Strict-Transport-Security` (1 year, includeSubDomains, preload) — emitted over HTTPS
 - `X-Content-Type-Options: nosniff`
 - `X-Frame-Options: DENY`
-- `Content-Security-Policy: default-src 'self'; ...`
+- `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri
+  'self'; ...`. No page allows inline scripts. Only Swagger UI's own pages (`/swagger-ui/**`) allow what it
+  needs: inline styles, `data:` icons, and a connection to Keycloak's token endpoint for "Authorize".
+  `ContentSecurityPolicyTest` pins both policies and fails if a template gains inline script, style or event
+  handlers (`th:` forms included). A headless-Chrome run of the login page and Swagger UI showed no CSP violations.
 - `Referrer-Policy: strict-origin-when-cross-origin`
 - `Permissions-Policy: camera=(), microphone=(), geolocation=()`
 

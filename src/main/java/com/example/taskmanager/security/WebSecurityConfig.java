@@ -25,6 +25,7 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -62,12 +63,36 @@ public class WebSecurityConfig {
     // Plain http only where no network attacker sits between browser and page.
     private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "[::1]");
 
+    /**
+     * No {@code 'unsafe-inline'} anywhere scripts can run: the Thymeleaf pages load only external scripts and
+     * styles (R9b). Swagger UI sets one inline style, draws data: SVG icons and fetches tokens from Keycloak,
+     * so its pages alone allow inline styles, data: images and a connection to the token endpoint's origin;
+     * its scripts are still {@code 'self'} only.
+     */
+    static final String STRICT_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; "
+            + "base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
+    private static final RequestMatcher SWAGGER_UI = PathPatternRequestMatcher.withDefaults().matcher("/swagger-ui/**");
+
     private final RateLimitFilter rateLimitFilter;
     private final TenantFilter tenantFilter;
+    private final String swaggerUiCsp;
 
-    public WebSecurityConfig(RateLimitFilter rateLimitFilter, TenantFilter tenantFilter) {
+    public WebSecurityConfig(RateLimitFilter rateLimitFilter, TenantFilter tenantFilter,
+                             @Value("${springdoc.oAuthFlow.tokenUrl:}") String swaggerTokenUrl) {
         this.rateLimitFilter = rateLimitFilter;
         this.tenantFilter = tenantFilter;
+        this.swaggerUiCsp = swaggerUiCsp(swaggerTokenUrl);
+    }
+
+    /** Swagger UI's policy: the strict one plus inline styles, data: icons and the token endpoint's origin. */
+    static String swaggerUiCsp(String tokenUrl) {
+        String tokenOrigin = "";
+        if (tokenUrl != null && !tokenUrl.isBlank()) {
+            URI uri = URI.create(tokenUrl);
+            tokenOrigin = " " + uri.getScheme() + "://" + uri.getRawAuthority();
+        }
+        return STRICT_CSP.replace("style-src 'self';", "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                + "connect-src 'self'" + tokenOrigin + ";");
     }
 
     /**
@@ -148,7 +173,8 @@ public class WebSecurityConfig {
                 .headers(this::securityHeaders)
                 .addFilterAfter(rateLimitFilter, AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
+                        .requestMatchers(SWAGGER_UI).permitAll()
+                        .requestMatchers("/v3/api-docs/**").permitAll()
                         .anyRequest().authenticated()
                 )
                 .oauth2Login(oauth -> oauth
@@ -204,9 +230,9 @@ public class WebSecurityConfig {
                         .maxAgeInSeconds(31536000))
                 .contentTypeOptions(Customizer.withDefaults())
                 .frameOptions(frame -> frame.deny())
-                .contentSecurityPolicy(csp -> csp.policyDirectives(
-                        "default-src 'self'; script-src 'self' 'unsafe-inline'; " +
-                        "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'"))
+                // One CSP per request: Swagger UI's own pages get its policy, everything else the strict one (R9b).
+                .addHeaderWriter((request, response) -> response.setHeader("Content-Security-Policy",
+                        SWAGGER_UI.matches(request) ? swaggerUiCsp : STRICT_CSP))
                 .referrerPolicy(referrer -> referrer
                         .policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
                 .permissionsPolicyHeader(permissions -> permissions
