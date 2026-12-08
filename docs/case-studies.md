@@ -1,10 +1,9 @@
 # Case Studies
 
-Two write-ups of real security/infrastructure problems found and fixed while hardening this
-project's Kafka deployment (threat #32 — the broker had no authentication at all, so any pod on the
-network could forge `task-events`). Written up here because both involved debugging through a
-wrong assumption before finding the actual root cause, which is a more useful thing to be able to
-talk about than the final diff.
+Real problems found and fixed while building and hardening this project. Each one involved a wrong
+assumption, a fix that looked done but wasn't, or a trade-off, which says more than the final diff.
+Stories 1 and 2 come from securing Kafka (threat #32: the broker had no authentication, so any pod on
+the network could forge `task-events`); stories 3 to 7 name their threat inline.
 
 ## 1. The bootstrap credential that silently never got created
 
@@ -77,3 +76,91 @@ question has an answer on hand.
 
 **Verified:** full suite green after the revert; confirmed via `dependency:tree` that the two leaf
 libraries resolved to their patched versions while `kafka-clients` stayed on Boot's managed version.
+
+## 3. The prompt-injection fix that mangled ordinary text
+
+**The goal:** the AI assistant puts the caller's task text into an LLM prompt (threat #20). A task
+reading "ignore previous instructions…" must stay data, not become instructions.
+
+**First fix:** wrap task text in `<tasks>`/`<task>` blocks and HTML-escape `<`, `>` and `&` so a payload
+can't close its block. Tests passed.
+
+**What the review found:** escaping changed ordinary text. "R&D, latency < 300ms" reached the model as
+`R&amp;D, latency &lt; 300ms`, and models copy that back, so users saw entities in plain-text answers.
+Worse, `&` becomes five characters, so a task of ampersands grew 5x and broke the per-task size cap
+that controls token cost (threat #54). The test file itself also held raw invisible characters,
+including a right-to-left override: the "Trojan Source" pattern, inside a security test.
+
+**The fix:** neutralize only a `<` that would open or close one of the prompt's own tags (any case or
+spacing), so everything else passes unchanged and never grows. Drop a deny-list of characters that hide
+text (bidi controls, zero-width, tag characters, variation-selector runs) but keep the joiners Persian
+and emoji need. Write every invisible character in tests as a `\u` escape. No tools, so an injected
+instruction can't become an action, and the honest residual: no prompt guarantees a model ignores text.
+
+**Verified:** nine negative controls, one per defense, each fail `AssistantPromptInjectionTest`.
+
+## 4. A disabled assistant that still sent your data
+
+**The claim I wrote:** "with no OpenAI key, no task text leaves the cluster" (threat #41, accepted
+risk).
+
+**What was true:** chat stayed enabled with an empty key, so every query still built the prompt from the
+caller's tasks and posted it to OpenAI, which answered 401. The data had already left. The degraded
+answer looked identical either way, so nothing showed it.
+
+**The fix:** decide once at startup. No key (common or chat-specific) means a warning in the log, no
+call at all, and the retrieved task ids still returned. The check sits before the retry and circuit
+breaker, so a missing key doesn't count as successful calls in their metrics.
+
+**The lesson:** an accepted-risk note is a claim like any other. It needs evidence, and here the
+evidence said the opposite. A review also showed my first test proved the call only indirectly; it now
+verifies the prompt really reaches a client when a key exists.
+
+## 5. Secrets on the command line, and in the heredoc
+
+**The problem:** the README told operators to `helm install --set secrets.openaiApiKey=$KEY` and to
+re-seal with `kubectl --from-literal=…` (threat #38). Both put the secret in shell history and in `ps`.
+
+**First fix:** a gitignored values file written with a quoted heredoc, with a comment saying "nothing
+reaches history". The review pointed out that interactive shells save the heredoc body too, and that
+the file was world-readable until the `chmod` ran.
+
+**The fix:** create the file owner-only first (`umask 077`), fill it in an editor, and pass it with
+`-f` / `--from-env-file`. The examples also missed two required keys, so the documented install never
+worked; a `helm template` run of the corrected example (now in [deployment.md](deployment.md)) rendered.
+
+**Verified:** `SecretsOffTheCommandLineTest` scans every doc code block and fails on `--set …secrets.`
+in any form (quoted, comma-joined) and on `--from-literal`.
+
+## 6. A key-rotation runbook that would have kept the leaked key
+
+**The goal:** a runbook for a leaked Sealed Secrets private key (threat #45): new key, new secrets,
+re-seal, deploy.
+
+**What two reviews found:** the controller loads keys only at startup, so `terraform apply` re-seeded
+the key Secret while the running controller kept the leaked one. Re-sealed secrets couldn't be
+decrypted, the app kept the old credentials, and the deploy revision was spent. Postgres reads
+`POSTGRES_PASSWORD` only at first initialization, so changing it in tfvars rotated nothing. And a
+partial `--merge-into` re-seal would have kept the leaked values of every key not listed.
+
+**The fix:** order matters. Load the new key and restart the controller before anything sealed with it
+is deployed; change the live Postgres password with `\password` just before the final apply; re-seal
+in full.
+
+**The lesson:** a runbook is code that runs during an incident, so it needs the same review as code.
+
+## 7. "Loopback only" is the fix once credentials are public
+
+**The goal:** the observability UIs (Grafana admin/admin, Prometheus, Alertmanager) were published on
+every interface in docker-compose (threat #36).
+
+**First fix:** bind the UIs to 127.0.0.1 and leave Postgres, Redis, Elasticsearch and Kafka on the LAN,
+"because they require credentials".
+
+**What the review found:** those dev credentials are committed to the repo, so on a LAN they protect
+nothing. The Postgres one is the superuser, which bypasses row-level security entirely.
+
+**The fix:** every compose port on 127.0.0.1. The kind example switched from the host IP to
+`host.docker.internal`, verified from inside a kind pod (open) and from the LAN IP (refused).
+`AdminAccessTest` fails on any non-loopback binding or host networking.
+

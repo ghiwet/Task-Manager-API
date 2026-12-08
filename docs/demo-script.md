@@ -65,11 +65,13 @@ test."*
 
 **D. Security, proven** *(AppSec signal)*
 - Say: *"I threat-modelled it with STRIDE: 58 threats, 50 mitigated, 8 accepted with written reasons.
-  Every fix has a test, and I checked each test by breaking the fix on purpose and watching it fail."*
+  Where a test can show a fix, one pins it, and I checked each of those tests by breaking the fix on
+  purpose and watching it fail. Every change also got a second review, which caught several fixes that
+  looked right but weren't."*
 - Show: [SECURITY.md](../SECURITY.md), then two or three lines from section 7 of [demo.md](demo.md):
   `/tasks/all` as `admin1` returns 0 of `user1`'s tasks (row-level security), `?size=5000` comes back
   as 100, `q=-report` is plain text, not "NOT report".
-- Pick one story to tell (see [case-studies.md](case-studies.md)).
+- Pick one story to tell (see *Stories to tell* below).
 
 ---
 
@@ -107,6 +109,19 @@ each on RLS, outbox, GitOps. Done.
 
 SPA login · task list + search highlight · admin "All tasks" · Swagger UI · Grafana SLO dashboard ·
 a Tempo trace · Argo CD Synced/Healthy · a firing burn-rate alert.
+
+## 📖 Stories to tell
+
+Write-ups in [case-studies.md](case-studies.md); each has a wrong first assumption and a verified fix.
+
+| If they ask about… | Tell |
+|---|---|
+| Debugging | [1](case-studies.md#1-the-bootstrap-credential-that-silently-never-got-created) Kafka credentials that silently never got created |
+| Dependency trade-offs | [2](case-studies.md#2-a-version-bump-that-silently-broke-an-internal-api-nobody-was-supposed-to-depend-on) The version bump that broke an internal API |
+| AI / LLM security | [3](case-studies.md#3-the-prompt-injection-fix-that-mangled-ordinary-text) The prompt-injection fix that mangled ordinary text; [4](case-studies.md#4-a-disabled-assistant-that-still-sent-your-data) the disabled assistant that still sent data |
+| Secrets and operations | [5](case-studies.md#5-secrets-on-the-command-line-and-in-the-heredoc) Secrets in shell history; [6](case-studies.md#6-a-key-rotation-runbook-that-would-have-kept-the-leaked-key) the runbook that would have kept the leaked key |
+| Network exposure | [7](case-studies.md#7-loopback-only-is-the-fix-once-credentials-are-public) Why "it has a password" wasn't a defense |
+| Testing | Negative controls, one per defense ([3](case-studies.md#3-the-prompt-injection-fix-that-mangled-ordinary-text)); a test that proved the call only indirectly, strengthened ([4](case-studies.md#4-a-disabled-assistant-that-still-sent-your-data)) |
 
 ## 🧠 Q&A cheat sheet
 

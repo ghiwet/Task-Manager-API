@@ -4,8 +4,9 @@
 
 > A STRIDE threat model for this system (runtime data flows + the delivery pipeline) is maintained in
 > [`ThreatDragonModels/`](../ThreatDragonModels/Task_manager_threat_model/Task_manager_threat_model.json)
-> (OWASP Threat Dragon format). [`docs/case-studies.md`](case-studies.md) writes up two of the
-> real bugs found and fixed while hardening Kafka — found it, investigated, fixed, verified.
+> (OWASP Threat Dragon format). [`docs/case-studies.md`](case-studies.md) writes up seven real problems
+> found and fixed along the way (Kafka auth, prompt injection, secrets handling, key rotation, network
+> exposure): the wrong first assumption, the root cause, the fix and how it was verified.
 
 ## 🎫 JWT Audience
 
