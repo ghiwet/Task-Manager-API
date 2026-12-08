@@ -18,6 +18,8 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.time.format.DateTimeFormatter;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -112,6 +114,13 @@ class TaskControllerTest extends AbstractIntegrationTest {
 
         assertEquals(responseTask.getId(), id);
         assertEquals("Modified Title", responseTask.getTitle());
+
+        // The response is the stored row (read from the database, not the cache): the bumped version and
+        // the update time at the database's precision.
+        Task stored = taskRepository.findById(id).orElseThrow();
+        assertEquals(stored.getVersion(), responseTask.getVersion());
+        assertEquals(DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(stored.getUpdatedAt()), responseTask.getUpdatedAt());
+        assertEquals(DateTimeFormatter.ISO_LOCAL_DATE_TIME.format(stored.getCreatedAt()), responseTask.getCreateAt());
     }
 
     @Test

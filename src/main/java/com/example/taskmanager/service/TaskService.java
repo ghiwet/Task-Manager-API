@@ -29,6 +29,8 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
@@ -45,6 +47,8 @@ public class TaskService {
     private final MeterRegistry meterRegistry;
     private final AuditService auditService;
     private final CacheManager cacheManager;
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public TaskService(TaskRepository taskRepository, OutboxRepository outboxRepository,
                        JsonMapper jsonMapper, MeterRegistry meterRegistry, AuditService auditService,
@@ -74,7 +78,7 @@ public class TaskService {
             task.setCompleted(taskCreateDto.isCompleted());
             task.setOwner(owner);
             task.setTenantId(TenantContext.getTenantId());
-            Task savedTask = taskRepository.save(task);
+            Task savedTask = stored(task);
             meterRegistry.counter("task.operations.total", "type", TaskEventType.CREATED.name()).increment();
             publishEvent(savedTask, TaskEventType.CREATED);
             return toDto(savedTask);
@@ -96,7 +100,7 @@ public class TaskService {
                 task.setDescription(taskDto.getDescription());
             }
             task.setCompleted(taskDto.isCompleted());
-            Task savedTask = taskRepository.save(task);
+            Task savedTask = stored(task);
 
             TaskEventType eventType = (!wasCompleted && savedTask.isCompleted())
                     ? TaskEventType.COMPLETED
@@ -182,6 +186,17 @@ public class TaskService {
             // Ids (the key) but no exception message: messages are free text from Redis (threat #35).
             log.warn("Failed to evict task cache entry {} ({}); it expires with the TTL", key, e.getClass().getName());
         }
+    }
+
+    /**
+     * Saves, flushes and re-reads the task, so a response built from it is the stored row: @Version and
+     * the @CreationTimestamp/@UpdateTimestamp values are only applied at flush, and PostgreSQL keeps
+     * timestamps to the microsecond while the JVM clock can carry nanoseconds.
+     */
+    private Task stored(Task task) {
+        Task saved = taskRepository.saveAndFlush(task);
+        entityManager.refresh(saved);
+        return saved;
     }
 
     private TaskDto toDto(Task task) {
