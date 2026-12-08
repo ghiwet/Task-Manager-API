@@ -57,11 +57,14 @@ module "backing_services" {
   postgres_password  = var.postgres_owner_password
   kafka_app_password = var.kafka_app_password
 
-  redis_password             = var.redis_password
-  elasticsearch_app_password = var.elasticsearch_app_password
-  keycloak_admin_password    = var.keycloak_admin_password
-  redis_config_dir           = "${path.root}/../redis"
-  elasticsearch_config_dir   = "${path.root}/../elasticsearch"
+  redis_password               = var.redis_password
+  elasticsearch_app_password   = var.elasticsearch_app_password
+  keycloak_admin_password      = var.keycloak_admin_password
+  keycloak_client_secret       = var.keycloak_client_secret
+  keycloak_demo_password       = var.keycloak_demo_password
+  keycloak_demo_admin_password = var.keycloak_demo_admin_password
+  redis_config_dir             = "${path.root}/../redis"
+  elasticsearch_config_dir     = "${path.root}/../elasticsearch"
 }
 
 # Threat #49: the scoped task-manager AppProject, and the emptied built-in default project.

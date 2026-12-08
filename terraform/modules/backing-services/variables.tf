@@ -123,3 +123,36 @@ variable "app_pod_label" {
   type        = map(string)
   default     = { "app.kubernetes.io/name" = "task-manager" }
 }
+
+variable "keycloak_client_secret" {
+  description = "Keycloak springboot-app client secret (threat #18); no default (gitignored terraform.tfvars). Must match KEYCLOAK_CLIENT_SECRET in argocd/secrets/task-manager-sealedsecret.yaml."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,}$", var.keycloak_client_secret))
+    error_message = "keycloak_client_secret must be at least 16 characters of letters, digits, '_' or '-'."
+  }
+}
+
+variable "keycloak_demo_password" {
+  description = "Password of the kind realm demo users user1 and user2 (compose keeps its dev passwords); no default (gitignored terraform.tfvars)."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,}$", var.keycloak_demo_password))
+    error_message = "keycloak_demo_password must be at least 16 characters of letters, digits, '_' or '-'."
+  }
+}
+
+variable "keycloak_demo_admin_password" {
+  description = "Password of the kind realm demo admin admin1, separate from the regular demo users; no default (gitignored terraform.tfvars)."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_-]{16,}$", var.keycloak_demo_admin_password))
+    error_message = "keycloak_demo_admin_password must be at least 16 characters of letters, digits, '_' or '-'."
+  }
+}

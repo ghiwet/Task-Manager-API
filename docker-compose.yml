@@ -98,9 +98,16 @@ services:
       - start-dev
       - --import-realm
     # Dev-only bootstrap admin (admin/admin), so the port is bound to this machine only (threat #8).
+    # The realm import fills realm-export.json's ${REALM_*} placeholders from these (no literals in git;
+    # kind gets its own from tfvars). Not KC_*: that prefix is Keycloak's own config namespace. Dev
+    # values, matching config/ and the demo docs.
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      REALM_SPRINGBOOT_APP_SECRET: secret123
+      REALM_USER1_PASSWORD: userpass
+      REALM_ADMIN1_PASSWORD: adminpass
+      REALM_USER2_PASSWORD: userpass
     ports:
       - "127.0.0.1:8082:8080"
     volumes:

@@ -1,5 +1,9 @@
 # 🎬 Task Manager — Demo Script
 
+> Credentials here (`secret123`, `userpass`, `adminpass`) are local docker-compose dev values. The kind/GitOps
+> deployment imports the same realm with its own from `terraform.tfvars` (`keycloak_client_secret`,
+> `keycloak_demo_password`, `keycloak_demo_admin_password`).
+
 A ~8–10 min live screen-share walkthrough built around the strongest signals (backend + platform),
 with the React SPA as the visual hook. Includes a 3-min lightning version and a screenshot checklist.
 

@@ -10,3 +10,8 @@ redis_password = "change-me-to-16-plus-chars"
 elasticsearch_app_password = "change-me-to-16-plus-chars"
 # Keycloak master-realm bootstrap admin (16+ of [A-Za-z0-9_-]); reach the console via kubectl port-forward.
 keycloak_admin_password = "change-me-to-16-plus-chars"
+# springboot-app client secret for the kind realm; must match KEYCLOAK_CLIENT_SECRET in argocd/secrets/task-manager-sealedsecret.yaml.
+keycloak_client_secret = "change-me-to-16-plus-chars"
+# Passwords of the kind realm's demo users (user1, user2) and of its demo admin (admin1), kept apart.
+keycloak_demo_password       = "change-me-to-16-plus-chars"
+keycloak_demo_admin_password = "change-me-to-16-plus-chars-too"

@@ -588,6 +588,11 @@ resource "kubernetes_secret" "keycloak_admin" {
   }
   data = {
     KC_BOOTSTRAP_ADMIN_PASSWORD = var.keycloak_admin_password
+    # realm-export.json placeholders (threat #18: no client secret or demo password in git for kind).
+    REALM_SPRINGBOOT_APP_SECRET = var.keycloak_client_secret
+    REALM_USER1_PASSWORD        = var.keycloak_demo_password
+    REALM_ADMIN1_PASSWORD       = var.keycloak_demo_admin_password
+    REALM_USER2_PASSWORD        = var.keycloak_demo_password
   }
 }
 
@@ -625,12 +630,16 @@ resource "kubernetes_deployment" "keycloak" {
             name  = "KC_BOOTSTRAP_ADMIN_USERNAME"
             value = "admin"
           }
-          env {
-            name = "KC_BOOTSTRAP_ADMIN_PASSWORD"
-            value_from {
-              secret_key_ref {
-                name = kubernetes_secret.keycloak_admin.metadata[0].name
-                key  = "KC_BOOTSTRAP_ADMIN_PASSWORD"
+          dynamic "env" {
+            # Every key of the Secret becomes an env var, so a new realm placeholder is one Secret entry.
+            for_each = nonsensitive(toset(keys(kubernetes_secret.keycloak_admin.data)))
+            content {
+              name = env.value
+              value_from {
+                secret_key_ref {
+                  name = kubernetes_secret.keycloak_admin.metadata[0].name
+                  key  = env.value
+                }
               }
             }
           }

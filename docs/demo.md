@@ -6,6 +6,10 @@ running stack. Start the backing services with `docker compose up -d` and the ap
 
 > `owner` below is the Keycloak username (the `preferred_username` claim), so tasks are attributed to `user1`.
 
+> Credentials here (`secret123`, `userpass`, `adminpass`) are local docker-compose dev values. The kind/GitOps
+> deployment imports the same realm with its own from `terraform.tfvars` (`keycloak_client_secret`,
+> `keycloak_demo_password`, `keycloak_demo_admin_password`).
+
 ## 1. Get an access token (Keycloak)
 
 ```bash

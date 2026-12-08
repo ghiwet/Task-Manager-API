@@ -32,7 +32,7 @@
         "clientId": "springboot-app",
         "enabled": true,
         "publicClient": false,
-        "secret": "secret123",
+        "secret": "${REALM_SPRINGBOOT_APP_SECRET}",
         "redirectUris": ["http://localhost:8080/swagger-ui/oauth2-redirect.html", "http://localhost:8080/login/oauth2/code/keycloak"],
         "protocol": "openid-connect",
         "standardFlowEnabled": true,
@@ -131,7 +131,7 @@
         "credentials": [
           {
             "type": "password",
-            "value": "userpass",
+            "value": "${REALM_USER1_PASSWORD}",
             "temporary": false
           }
         ],
@@ -149,7 +149,7 @@
         "credentials": [
           {
             "type": "password",
-            "value": "adminpass",
+            "value": "${REALM_ADMIN1_PASSWORD}",
             "temporary": false
           }
         ],
@@ -167,7 +167,7 @@
         "credentials": [
           {
             "type": "password",
-            "value": "userpass",
+            "value": "${REALM_USER2_PASSWORD}",
             "temporary": false
           }
         ],

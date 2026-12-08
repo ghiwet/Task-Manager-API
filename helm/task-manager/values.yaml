@@ -79,7 +79,8 @@ secrets:
   redisPassword: ""
   # Password of the app's Elasticsearch user (threat #30); no default, required when secrets.create=true.
   elasticsearchPassword: ""
-  keycloakClientSecret: secret123
+  # Keycloak springboot-app client secret; no default, required when secrets.create=true (threat #18).
+  keycloakClientSecret: ""
   openaiApiKey: ""
 
 # Probes hit Spring Boot's actuator health groups on the management port.

@@ -1,16 +1,21 @@
 package com.example.taskmanager.security;
 
 import org.junit.jupiter.api.Test;
+import org.yaml.snakeyaml.Yaml;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -56,6 +61,49 @@ class KeycloakRealmExportTest {
         assertThat(REALM.path("editUsernameAllowed").asBoolean(false)).as("users may rename themselves").isFalse();
         assertThat(REALM.path("registrationAllowed").asBoolean(false)).as("self-registration").isFalse();
         assertThat(REALM.path("registrationEmailAsUsername").asBoolean(false)).as("email as username").isFalse();
+    }
+
+    // Threat #18: the realm is in git and imported by compose and kind, so it holds no client secret or
+    // password, only ${ENV} placeholders the import fills in (compose: dev values; kind: tfvars).
+    @Test
+    void realmHoldsNoClientSecretsOrPasswords() {
+        List<String> values = new ArrayList<>();
+        for (JsonNode client : REALM.path("clients")) {
+            if (client.has("secret")) {
+                values.add(client.path("clientId").asString() + " secret=" + client.path("secret").asString());
+            }
+        }
+        for (JsonNode user : REALM.path("users")) {
+            for (JsonNode credential : user.path("credentials")) {
+                values.add(user.path("username").asString() + " " + credential.path("type").asString() + "="
+                        + credential.path("value").asString());
+            }
+        }
+        assertThat(values).as("client secrets and credentials").isNotEmpty()
+                .allMatch(v -> v.matches(".*=\\$\\{[A-Z0-9_]+}"), "an ${ENV} placeholder with no default");
+    }
+
+    // An unset variable would import the literal "${...}" as the secret, so both deployments supply every one.
+    @Test
+    @SuppressWarnings("unchecked")
+    void composeAndKindSupplyEveryRealmPlaceholder() throws Exception {
+        Set<String> placeholders = new HashSet<>();
+        Matcher m = Pattern.compile("\\$\\{([A-Z0-9_]+)}").matcher(Files.readString(Path.of("keycloak/realm-export.json")));
+        while (m.find()) {
+            placeholders.add(m.group(1));
+        }
+        assertThat(placeholders).as("realm placeholders").contains("REALM_SPRINGBOOT_APP_SECRET")
+                .as("not Keycloak's own KC_* config namespace").noneMatch(p -> p.startsWith("KC_"));
+
+        Map<String, Object> compose = new Yaml().load(Files.readString(Path.of("docker-compose.yml")));
+        Map<String, Object> keycloak = (Map<String, Object>) ((Map<String, Object>) compose.get("services")).get("keycloak");
+        assertThat(((Map<String, Object>) keycloak.get("environment")).keySet()).as("compose keycloak env").containsAll(placeholders);
+
+        // kind: the keycloak-admin Secret supplies each (its keys become Keycloak's env; AdminAccessTest).
+        String tf = Files.readString(Path.of("terraform/modules/backing-services/main.tf"));
+        for (String placeholder : placeholders) {
+            assertThat(tf).as("kind keycloak Secret data").containsPattern("(?m)^\\s*" + placeholder + "\\s*=\\s*var\\.");
+        }
     }
 
     @Test

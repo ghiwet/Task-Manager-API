@@ -1,5 +1,9 @@
 # ⚛️ Task Manager — Demo Script (Full-Stack)
 
+> Credentials here (`secret123`, `userpass`, `adminpass`) are local docker-compose dev values. The kind/GitOps
+> deployment imports the same realm with its own from `terraform.tfvars` (`keycloak_client_secret`,
+> `keycloak_demo_password`, `keycloak_demo_admin_password`).
+
 A ~8–10 min live walkthrough for a **full-stack** audience: leads with the React SPA and the frontend
 engineering, with the production-shaped backend/platform as the closer. Includes a 3-min lightning
 version and a screenshot checklist. (For a backend/SRE/platform audience, see `demo-script.md`.)

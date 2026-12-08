@@ -248,6 +248,7 @@ helm install tm helm/task-manager \
   --set image.tag=1.3.0 \
   --set secrets.flywayPassword=... \
   --set secrets.datasourcePassword=... \
+  --set secrets.keycloakClientSecret=... \
   --set secrets.openaiApiKey=$OPENAI_API_KEY   # supply real secrets via --set or a private values file
 ```
 The Deployment has actuator startup/readiness/liveness probes and resource limits. Actuator runs on its own
@@ -264,7 +265,7 @@ kind create cluster --name tm
 kind load docker-image task-manager:local --name tm
 
 HOST_IP=$(ipconfig getifaddr en0)   # macOS; use `hostname -I` on Linux
-helm install tm helm/task-manager --set image.repository=task-manager --set image.tag=local --set image.pullPolicy=Never --set config.datasourceUrl=jdbc:postgresql://$HOST_IP:5433/taskdb --set config.kafkaBootstrapServers=$HOST_IP:29092 --set config.keycloakBaseUrl=http://$HOST_IP:8082 --set secrets.flywayPassword=taskpass --set secrets.datasourcePassword=app_rls_pass   # compose's dev passwords
+helm install tm helm/task-manager --set image.repository=task-manager --set image.tag=local --set image.pullPolicy=Never --set config.datasourceUrl=jdbc:postgresql://$HOST_IP:5433/taskdb --set config.kafkaBootstrapServers=$HOST_IP:29092 --set config.keycloakBaseUrl=http://$HOST_IP:8082 --set secrets.flywayPassword=taskpass --set secrets.datasourcePassword=app_rls_pass --set secrets.keycloakClientSecret=secret123   # compose's dev passwords
 
 kubectl get pods -w                                  # wait for 1/1 Ready
 kubectl port-forward deploy/tm-task-manager 8091:8091   # actuator: management port, not in the Service
@@ -303,10 +304,16 @@ master-realm bootstrap admin (threat #8): it reaches the pod through a Secret. K
 NetworkPolicy admits only the app pod, so the console is reachable from that pod and through
 `kubectl -n task-manager port-forward svc/keycloak 8084:8080`; the master realm has no brute-force protection,
 so make the password long and random (the example's rule is 16+ characters). Compose's dev Keycloak keeps
-admin/admin but listens on 127.0.0.1 only.
+admin/admin but listens on 127.0.0.1 only. The realm export holds no client secret or password, only
+`${REALM_*}` placeholders the import fills in: compose passes its dev values (`secret123`, `userpass`/`adminpass`),
+kind passes `keycloak_client_secret`, `keycloak_demo_password` (user1, user2) and a separate
+`keycloak_demo_admin_password` (admin1) from tfvars (the client secret must match `KEYCLOAK_CLIENT_SECRET` in
+the app SealedSecret). The jar holds no client secret either (`config/` for dev, Helm
+`secrets.keycloakClientSecret`, required; `CredentialsNotInJarTest`), and the app refuses to start without one
+(`KeycloakClientSecretGuard`).
 ```bash
 cd terraform
-cp terraform.tfvars.example terraform.tfvars   # then set the five passwords (see above)
+cp terraform.tfvars.example terraform.tfvars   # then set the passwords (see above)
 terraform init
 
 # 1. create just the cluster

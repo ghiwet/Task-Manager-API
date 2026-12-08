@@ -26,15 +26,20 @@ class AdminAccessTest {
     void kindKeycloakAdminPasswordComesFromASecret() throws IOException {
         String keycloak = deploymentBlock(Files.readString(BACKING), "keycloak");
         assertThat(keycloak).as("deprecated KEYCLOAK_ADMIN variables").doesNotContain("\"KEYCLOAK_ADMIN");
-        Matcher password = Pattern.compile("name\\s*=\\s*\"KC_BOOTSTRAP_ADMIN_PASSWORD\"\\s*value_from\\s*\\{\\s*secret_key_ref")
-                .matcher(keycloak);
-        assertThat(password.find()).as("KC_BOOTSTRAP_ADMIN_PASSWORD from a secret_key_ref").isTrue();
+        // Every key of the keycloak-admin Secret becomes an env var through a secret_key_ref.
+        assertThat(keycloak).as("Keycloak env built from the Secret's keys").containsPattern(
+                "dynamic\\s+\"env\"\\s*\\{[^}]*for_each\\s*=\\s*nonsensitive\\(toset\\(keys\\(kubernetes_secret\\.keycloak_admin\\.data\\)\\)\\)[^}]*value_from\\s*\\{\\s*secret_key_ref");
+        String secretData = block(Files.readString(BACKING), Files.readString(BACKING).indexOf("resource \"kubernetes_secret\" \"keycloak_admin\""));
+        assertThat(secretData).containsPattern("KC_BOOTSTRAP_ADMIN_PASSWORD\\s*=\\s*var\\.keycloak_admin_password");
+        // The demo admin's password is its own: knowing a regular demo user's mustn't grant admin.
+        assertThat(secretData).containsPattern("REALM_ADMIN1_PASSWORD\\s*=\\s*var\\.keycloak_demo_admin_password")
+                .containsPattern("REALM_USER1_PASSWORD\\s*=\\s*var\\.keycloak_demo_password");
         assertThat(keycloak).as("no literal admin password").doesNotContainPattern("KC_BOOTSTRAP_ADMIN_PASSWORD\"\\s*value\\s*=");
 
         String rootVars = Files.readString(Path.of("terraform/variables.tf"));
         String variable = block(rootVars, rootVars.indexOf("variable \"keycloak_admin_password\""));
         assertThat(variable).as("keycloak_admin_password").containsPattern("sensitive\\s*=\\s*true").doesNotContainPattern("(?m)^\\s*default\\s*=");
-        assertThat(Files.readString(Path.of("terraform/main.tf"))).contains("keycloak_admin_password    = var.keycloak_admin_password");
+        assertThat(Files.readString(Path.of("terraform/main.tf"))).containsPattern("keycloak_admin_password\\s*=\\s*var\\.keycloak_admin_password");
     }
 
     @Test

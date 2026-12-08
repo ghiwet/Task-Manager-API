@@ -34,7 +34,7 @@ npm run dev                    # http://localhost:5173
 
 Needs the backing services (`docker compose up -d`) and the API (`./mvnw spring-boot:run`) up, so Keycloak
 (`:8082`) and the API (`:8080`) are reachable. Sign in with a dev user (e.g. `user1` / `userpass`, or
-`admin1` / `adminpass` for the admin view).
+`admin1` / `adminpass` for the admin view). These are docker-compose's dev values; the kind realm uses its own from `terraform.tfvars`.
 
 ## Scripts
 
