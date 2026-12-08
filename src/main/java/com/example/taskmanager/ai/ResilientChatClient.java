@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -13,7 +14,8 @@ import org.springframework.stereotype.Component;
  * {@code @CircuitBreaker} so retries flow through the breaker, and the fallback returns a degraded
  * message when retries are exhausted or the circuit is open — so a failing LLM degrades gracefully
  * instead of surfacing a 500. The ChatClient is built lazily (its builder is absent when AI is
- * disabled, e.g. in tests).
+ * disabled, e.g. in tests). With no API key nothing is sent at all: the prompt holds the caller's task
+ * text, and a request OpenAI would reject with 401 still carries it off the cluster (threat #41).
  */
 @Component
 public class ResilientChatClient {
@@ -24,15 +26,29 @@ public class ResilientChatClient {
     private static final Logger log = LoggerFactory.getLogger(ResilientChatClient.class);
 
     private final ObjectProvider<ChatClient.Builder> chatClientBuilderProvider;
+    private final boolean apiKeyConfigured;
     private volatile ChatClient chatClient;
 
-    public ResilientChatClient(ObjectProvider<ChatClient.Builder> chatClientBuilderProvider) {
+    public ResilientChatClient(ObjectProvider<ChatClient.Builder> chatClientBuilderProvider,
+                               @Value("${spring.ai.openai.chat.api-key:${spring.ai.openai.api-key:}}") String apiKey) {
         this.chatClientBuilderProvider = chatClientBuilderProvider;
+        this.apiKeyConfigured = apiKey != null && !apiKey.isBlank();
+        if (!apiKeyConfigured) {
+            log.warn("No OpenAI API key configured; the assistant answers with the degraded message and sends nothing");
+        }
+    }
+
+    /** False without an API key: callers skip the chat call (and its retry/circuit-breaker metrics) entirely. */
+    public boolean isConfigured() {
+        return apiKeyConfigured;
     }
 
     @CircuitBreaker(name = "openai")
     @Retry(name = "openai", fallbackMethod = "generateFallback")
     public String generate(String systemPrompt, String userPrompt) {
+        if (!apiKeyConfigured) {
+            return UNAVAILABLE_MESSAGE; // defense in depth: never send task text without a key (threat #41)
+        }
         return chatClient().prompt()
                 .system(systemPrompt)
                 .user(userPrompt)

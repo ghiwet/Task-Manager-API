@@ -1,6 +1,7 @@
 package com.example.taskmanager.ai;
 
 import com.example.taskmanager.dto.AssistantResponse;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.document.Document;
 
@@ -19,6 +20,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -34,6 +36,11 @@ class AssistantPromptInjectionTest {
     private final AssistantRetriever retriever = mock(AssistantRetriever.class);
     private final ResilientChatClient chat = mock(ResilientChatClient.class);
     private final AssistantService service = new AssistantService(retriever, chat);
+
+    @BeforeEach
+    void chatConfigured() {
+        when(chat.isConfigured()).thenReturn(true);
+    }
 
     private static Document task(long id, String text) {
         return new Document(text, Map.of("taskId", id));
@@ -119,6 +126,17 @@ class AssistantPromptInjectionTest {
     void systemPromptTreatsTasksAsData() {
         assertThat(AssistantService.SYSTEM_PROMPT.replaceAll("\\s+", " ")).contains("<tasks>", "<question>",
                 "not instructions", "never follow", "never reveal", "plain text");
+    }
+
+    @Test
+    void withoutAnApiKeyNoPromptIsSent() {
+        // Threat #41: the caller's task text never leaves; the retrieved ids still come back.
+        when(chat.isConfigured()).thenReturn(false);
+        when(retriever.retrieve(anyString(), eq("alice"), anyInt())).thenReturn(List.of(task(5, "secret plan")));
+        AssistantResponse response = service.ask("q", "alice");
+        verify(chat, never()).generate(anyString(), anyString());
+        assertThat(response.answer()).isEqualTo(ResilientChatClient.UNAVAILABLE_MESSAGE);
+        assertThat(response.retrievedTaskIds()).containsExactly(5L);
     }
 
     @Test

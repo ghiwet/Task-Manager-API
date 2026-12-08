@@ -48,7 +48,10 @@ public class AssistantService {
         List<Document> documents = retriever.retrieve(question, owner, TOP_K).stream()
                 .filter(d -> d.getMetadata().get("taskId") instanceof Number)
                 .toList();
-        String answer = chatClient.generate(SYSTEM_PROMPT, userPrompt(documents, question));
+        // No key: nothing is sent to OpenAI (threat #41); the retrieved ids still come back.
+        String answer = chatClient.isConfigured()
+                ? chatClient.generate(SYSTEM_PROMPT, userPrompt(documents, question))
+                : ResilientChatClient.UNAVAILABLE_MESSAGE;
 
         // From retrieval, not the answer: the model can't steer which tasks the client is pointed to.
         List<Long> retrievedTaskIds = documents.stream()
