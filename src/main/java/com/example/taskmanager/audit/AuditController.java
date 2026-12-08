@@ -1,5 +1,6 @@
 package com.example.taskmanager.audit;
 
+import com.example.taskmanager.web.Pages;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -25,7 +26,7 @@ public class AuditController {
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Page<AuditLogDto>> findAuditLog(
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        Page<AuditLogDto> entries = auditLogRepository.findAllByOrderByCreatedAtDesc(pageable)
+        Page<AuditLogDto> entries = auditLogRepository.findAllByOrderByCreatedAtDesc(Pages.bounded(pageable))
                 .map(AuditLogDto::from);
         return ResponseEntity.ok(entries);
     }

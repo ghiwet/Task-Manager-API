@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -133,6 +134,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         meterRegistry.counter("http.errors.total", "type", "ObjectOptimisticLockingFailureException", "status", "409").increment();
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
                 "The resource was modified by another request. Reload the latest version and retry.");
+    }
+
+    // ?sort= naming a property the entity doesn't have is a bad request, not a 500.
+    @ExceptionHandler(PropertyReferenceException.class)
+    public ProblemDetail handleUnknownSortProperty(PropertyReferenceException ex) {
+        meterRegistry.counter("http.errors.total", "type", "PropertyReferenceException", "status", "400").increment();
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Unknown sort property");
     }
 
     // A write that breaks a DB constraint is the client's conflict, not a server error; no SQL is echoed.

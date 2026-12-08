@@ -929,6 +929,10 @@ the `USER` realm role to use the API (`ApiRoleRequiredTest`, `AuthorizationMatri
 characters and at most 72 bytes in UTF-8: BCrypt's input limit, enforced at validation so a longer one is a 400
 rather than an encoder error.
 
+Paged endpoints default to 20 items and cap `?size=` at 100 (larger values are clamped;
+`spring.data.web.pageable.max-page-size`). A page deeper than 10,000 rows (`page * size + size`, Elasticsearch's
+result window) is a 400 (`Pages.bounded`), as is an unknown `?sort=` property (`PageSizeLimitTest`).
+
 ### 🔨 Task Endpoints
 ```
 GET    /api/v1/tasks           — list own tasks (paginated: ?page=0&size=20)

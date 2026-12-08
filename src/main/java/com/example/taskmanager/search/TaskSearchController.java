@@ -1,5 +1,6 @@
 package com.example.taskmanager.search;
 
+import com.example.taskmanager.web.Pages;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -26,7 +27,7 @@ public class TaskSearchController {
             @RequestParam(name = "completed", required = false) Boolean completed,
             @PageableDefault(size = 20) Pageable pageable,
             Authentication authentication) {
-        return searchService.search(q, completed, authentication.getName(), pageable);
+        return searchService.search(q, completed, authentication.getName(), Pages.bounded(pageable));
     }
 
     // GET /api/v1/tasks/search/all?q=... — admin search across all owners in the tenant (owner filter
@@ -37,6 +38,6 @@ public class TaskSearchController {
             @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "completed", required = false) Boolean completed,
             @PageableDefault(size = 20) Pageable pageable) {
-        return searchService.search(q, completed, null, pageable);
+        return searchService.search(q, completed, null, Pages.bounded(pageable));
     }
 }

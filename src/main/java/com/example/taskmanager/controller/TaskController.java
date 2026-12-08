@@ -1,5 +1,6 @@
 package com.example.taskmanager.controller;
 
+import com.example.taskmanager.web.Pages;
 import com.example.taskmanager.dto.TaskCreateDto;
 import com.example.taskmanager.dto.TaskDto;
 import com.example.taskmanager.service.TaskService;
@@ -46,7 +47,7 @@ public class TaskController {
     public ResponseEntity<Page<TaskDto>> findTasks(
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable,
             Authentication authentication) {
-        Page<TaskDto> taskDtos = taskService.findTasks(authentication.getName(), pageable);
+        Page<TaskDto> taskDtos = taskService.findTasks(authentication.getName(), Pages.bounded(pageable));
         return ResponseEntity.ok(taskDtos);
     }
 
@@ -56,7 +57,7 @@ public class TaskController {
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Page<TaskDto>> findAllTasks(
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        Page<TaskDto> taskDtos = taskService.findAllTasks(pageable);
+        Page<TaskDto> taskDtos = taskService.findAllTasks(Pages.bounded(pageable));
         return ResponseEntity.ok(taskDtos);
     }
 
