@@ -24,7 +24,9 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * R9b: no page lets inline scripts run; only Swagger UI's own pages allow inline styles, data: icons and a
@@ -57,6 +59,14 @@ class ContentSecurityPolicyTest extends AbstractIntegrationTest {
     @ValueSource(strings = {"/swagger-ui/index.html", "/swagger-ui/oauth2-redirect.html"})
     void swaggerUiGetsItsOwnPolicy(String path) throws Exception {
         mockMvc.perform(get(path)).andExpect(header().string("Content-Security-Policy", WebSecurityConfig.swaggerUiCsp(tokenUrl)));
+    }
+
+    @Test
+    void loginStylesheetLoadsWithoutALogin() throws Exception {
+        // style-src 'self' allows it, so it must actually be served, not redirected to /login.
+        mockMvc.perform(get("/css/style.css"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("text/css"));
     }
 
     @Test

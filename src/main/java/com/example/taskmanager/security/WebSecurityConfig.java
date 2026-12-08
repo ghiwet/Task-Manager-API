@@ -175,6 +175,8 @@ public class WebSecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(SWAGGER_UI).permitAll()
                         .requestMatchers("/v3/api-docs/**").permitAll()
+                        // The login page's own stylesheet; without this it redirected to /login and never loaded.
+                        .requestMatchers(HttpMethod.GET, "/css/**").permitAll()
                         .anyRequest().authenticated()
                 )
                 .oauth2Login(oauth -> oauth
