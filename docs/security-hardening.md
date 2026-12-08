@@ -188,7 +188,8 @@ Terraform's `redis_password` / `elasticsearch_app_password`). Traffic is still p
 cluster (threat #40). `BackingServiceAuthTest` covers the refusals and the role's limits.
 
 > **Upgrade order:** images before 1.1.0 don't send the Redis ACL username from the rate limiter. Roll
-> out 1.1.0 or later (the Argo Application pins 1.3.0) **before** `terraform apply` secures the kind
+> out 1.1.0 or later (every later release qualifies; the version in use is the `image.tag` pinned in
+> `argocd/applications/task-manager.yaml`) **before** `terraform apply` secures the kind
 > cluster's Redis and Elasticsearch; applied first, rate limiting drops to per-instance limits
 > (and `RateLimiterDegraded` fires) until it is running (the cache and search keep working, as `SPRING_DATA_REDIS_USERNAME`/`SPRING_ELASTICSEARCH_USERNAME`
 > reach any image).

@@ -15,13 +15,37 @@ jobs:
   # Run the full CI suite against the tagged commit; publishing is gated on it passing.
   test:
     name: Test
+    needs: version-check   # a mismatched tag fails in seconds, before the full suite runs
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
 
+  # The tag must name the version being built: pom.xml and the chart's version/appVersion, or the image
+  # would be published under a tag its contents don't match.
+  version-check:
+    name: Tag matches pom and chart
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare versions
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pom=$(sed -n '/<\/parent>/,$p' pom.xml | sed -n 's:.*<version>\(.*\)</version>.*:\1:p' | head -1)
+          # Tolerates quotes, trailing comments and CRLF in Chart.yaml.
+          field() { sed -n "s/^$1:[[:space:]]*//p" helm/task-manager/Chart.yaml | sed 's/[[:space:]]*#.*//' | tr -d "\"'\r"; }
+          chart=$(field version)
+          app=$(field appVersion)
+          echo "tag=$tag pom=$pom chart=$chart appVersion=$app"
+          [ "$tag" = "$pom" ] && [ "$tag" = "$chart" ] && [ "$tag" = "$app" ] || {
+            echo "::error::tag v$tag does not match pom ($pom) / chart ($chart, appVersion $app)"; exit 1; }
+
   publish-image:
     name: Build & publish image to GHCR
-    needs: test
+    needs: [test, version-check]
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create a GitHub Release for the tag
@@ -107,3 +131,4 @@ jobs:
           body: |
             Container image: `${{ steps.image.outputs.name }}:${{ steps.meta.outputs.version }}`
             Digest (pin this in argocd/applications/task-manager.yaml): `${{ steps.build.outputs.digest }}`
+            Upgrade notes: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/docs/deployment.md#-upgrading

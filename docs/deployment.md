@@ -21,7 +21,7 @@ GitHub Actions runs the build + full test suite on every push and PR (`ci.yml`),
 job (Node 24: `npm ci`, lint, Vitest, `tsc -b` + Vite build). Pushing a version tag
 publishes a container image to GitHub Container Registry (`release.yml`):
 ```bash
-git tag v1.3.0 && git push origin v1.3.0   # → ghcr.io/ghiwet/task-manager-api:1.3.0 (+ :latest)
+git tag v1.4.0 && git push origin v1.4.0   # → ghcr.io/ghiwet/task-manager-api:1.4.0 (+ :latest)
 ```
 
 ## 🔗 Supply Chain (actions, tokens, images)
@@ -86,7 +86,7 @@ secrets:                 # every key is required except openaiApiKey
   openaiApiKey: ...      # optional; the assistant degrades gracefully without it
 ```
 ```bash
-helm install tm helm/task-manager -f tm.secrets.yaml --set image.tag=1.3.0
+helm install tm helm/task-manager -f tm.secrets.yaml --set image.tag=1.4.0
 ```
 
 With `secrets.create=true` the chart still writes these values in plaintext to a Kubernetes Secret and to
@@ -305,3 +305,45 @@ before anything sealed with it is deployed.
    while this settles.
 
 Old SealedSecrets in git history then decrypt only to retired values.
+
+## 🔼 Upgrading
+
+Releases are cut by tag (`v*`). `release.yml` refuses a tag that doesn't match `pom.xml` and the chart's
+`version`/`appVersion`, so bump all three in one commit first. For a pre-release, set the same suffix in
+all three (e.g. `1.5.0-rc.1`) and tag `v1.5.0-rc.1`.
+
+### 1.3.0 → 1.4.0
+
+- **New required tfvars (kind).** `keycloak_admin_password`, `keycloak_client_secret`,
+  `keycloak_demo_password` and `keycloak_demo_admin_password` have no defaults (each at least 16
+  characters; see `terraform.tfvars.example`). `keycloak_client_secret` must equal the
+  `KEYCLOAK_CLIENT_SECRET` in the app SealedSecret: re-seal it, then pin the secrets source and bump
+  `secrets.revision`.
+- **Keycloak realm.** The realm export no longer holds the client secret or demo passwords; they come from
+  `REALM_*` environment variables (compose sets dev values; kind sets them from tfvars). Keycloak's
+  `--import-realm` skips a realm that already exists, so an existing Keycloak keeps the old secret.
+  Recreate it: `docker compose up -d --force-recreate keycloak` on compose; on kind, `terraform apply`
+  restarts it when the `keycloak-admin` Secret changes. The bootstrap admin now uses
+  `KC_BOOTSTRAP_ADMIN_*`, not the deprecated `KEYCLOAK_ADMIN*`.
+- **Client secret.** The app's `KEYCLOAK_CLIENT_SECRET` is no longer in the jar, and startup fails if it's
+  missing. Supply it (`config/` locally, the SealedSecret or `secrets.keycloakClientSecret` in Helm) and
+  keep it equal to Keycloak's `REALM_SPRINGBOOT_APP_SECRET`.
+- **Roles.** Every `/api/**` call now needs a realm role: a token without `USER` gets 403, and the admin
+  endpoints need `ADMIN`. An `ADMIN`-only account no longer reaches personal endpoints (own tasks,
+  search, `/users/me`, the assistant); give such accounts `USER` too if they need them.
+- **Argo CD.** The admin account is disabled and the `default` project emptied; the Application now runs
+  in the `task-manager` project. A sync started under the old project keeps retrying and is refused:
+  start a fresh one with a hard refresh.
+- **Container image.** It now runs as non-root `1000:1000` on a JRE base. A custom `securityContext` or a
+  volume that needs root must allow that user.
+- **Compose.** Every port is bound to `127.0.0.1`; other machines can't reach them. kind pods reach them
+  through `host.docker.internal`.
+- **Database.** Migration `V17` revokes the app role's access to Flyway's history table and its default
+  privileges, and adds row-level security to `app_user_roles`. It runs automatically; any table added
+  later needs an explicit `GRANT` to `app_rls`.
+- **Browser pages.** The CSP no longer allows `'unsafe-inline'`; custom templates must not use inline
+  scripts, styles or event handlers.
+- **OpenAI.** With no key the assistant now sends nothing and logs a warning at startup.
+- **Search.** A `q` longer than 200 characters is rejected with HTTP 400.
+- **Paging.** `?size=` is clamped to 100; a page deeper than 10,000 rows or an unknown `?sort=` gets HTTP 400.
+- **Passwords.** More than 72 UTF-8 bytes gets HTTP 400 (bcrypt's limit), not a 500.

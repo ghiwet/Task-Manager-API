@@ -3,7 +3,7 @@
 [![CI](https://github.com/ghiwet/Task-Manager-API/actions/workflows/ci.yml/badge.svg)](https://github.com/ghiwet/Task-Manager-API/actions/workflows/ci.yml)
 ![Java](https://img.shields.io/badge/Java-25-orange)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-brightgreen)
-![Version](https://img.shields.io/badge/version-1.3.0-blue)
+[![Release](https://img.shields.io/github/v/release/ghiwet/Task-Manager-API)](https://github.com/ghiwet/Task-Manager-API/releases)
 
 > A production-shaped, event-driven task API — multi-tenant, observable, AI-enabled, and deployable from Docker to Kubernetes.
 
