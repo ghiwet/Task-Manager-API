@@ -12,10 +12,6 @@ import com.example.taskmanager.security.PasswordChangeAttemptLimiter;
 import com.example.taskmanager.tenant.TenantContext;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,7 +21,7 @@ import java.util.List;
 import java.util.Set;
 
 @Service
-public class AppUserService implements UserDetailsService {
+public class AppUserService {
 
     static final String USERNAME_TAKEN = "Username already taken";
 
@@ -46,23 +42,6 @@ public class AppUserService implements UserDetailsService {
         this.auditService = auditService;
         this.attemptLimiter = attemptLimiter;
         this.transactionTemplate = transactionTemplate;
-    }
-
-    // Load user for authentication
-    @Override
-    public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
-        AppUser user = userRepository.findByUsername(username)
-                .orElseThrow(() -> new UsernameNotFoundException("User not found: " + username));
-
-        List<SimpleGrantedAuthority> authorities = user.getRoles().stream()
-                .map(role -> new SimpleGrantedAuthority(role.name()))
-                .toList();
-
-        return new org.springframework.security.core.userdetails.User(
-                user.getUsername(),
-                user.getPassword(),
-                authorities
-        );
     }
 
     public AppUser findUserByUserName(String userName) {
