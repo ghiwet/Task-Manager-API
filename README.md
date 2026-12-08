@@ -243,14 +243,31 @@ owner-role (`taskuser`) credentials, only its own non-owner `app_rls` ones. The 
 is named per image tag so each release gets a fresh Job object, and an Argo CD sync-wave (`"0"`, vs the
 Deployment's `"1"`) makes the app wait for it to reach `Succeeded` before starting.
 
+Secrets go in a private values file, never on the command line (threat #38): a `--set secrets.*` value ends up
+in shell history and is visible in `ps`. `*.secrets.yaml` is gitignored. Create the file owner-only first, then
+fill it in an editor. Don't paste a heredoc: the shell saves its body to history too.
 ```bash
-helm install tm helm/task-manager \
-  --set image.tag=1.3.0 \
-  --set secrets.flywayPassword=... \
-  --set secrets.datasourcePassword=... \
-  --set secrets.keycloakClientSecret=... \
-  --set secrets.openaiApiKey=$OPENAI_API_KEY   # supply real secrets via --set or a private values file
+(umask 077 && touch tm.secrets.yaml) && $EDITOR tm.secrets.yaml
 ```
+```yaml
+secrets:                 # every key is required except openaiApiKey
+  flywayPassword: ...
+  datasourcePassword: ...
+  keycloakClientSecret: ...
+  kafkaSaslJaasConfig: ...
+  redisPassword: ...
+  elasticsearchPassword: ...
+  openaiApiKey: ...      # optional; the assistant degrades gracefully without it
+```
+```bash
+helm install tm helm/task-manager -f tm.secrets.yaml --set image.tag=1.3.0
+```
+
+With `secrets.create=true` the chart still writes these values in plaintext to a Kubernetes Secret and to
+Helm's release record, so anyone who can read Secrets in the namespace can read them. That is fine for a
+throwaway cluster. For anything real, use the GitOps path below, where the chart creates no Secret and the
+values arrive as a SealedSecret.
+
 The Deployment has actuator startup/readiness/liveness probes and resource limits. Actuator runs on its own
 **management port (8091)**, which the Service and ingress don't expose. Only `health`, `info` and `prometheus`
 are enabled, health details are hidden from anonymous callers, and probes aren't rate limited. Optional extras:
@@ -265,7 +282,9 @@ kind create cluster --name tm
 kind load docker-image task-manager:local --name tm
 
 HOST_IP=$(ipconfig getifaddr en0)   # macOS; use `hostname -I` on Linux
-helm install tm helm/task-manager --set image.repository=task-manager --set image.tag=local --set image.pullPolicy=Never --set config.datasourceUrl=jdbc:postgresql://$HOST_IP:5433/taskdb --set config.kafkaBootstrapServers=$HOST_IP:29092 --set config.keycloakBaseUrl=http://$HOST_IP:8082 --set secrets.flywayPassword=taskpass --set secrets.datasourcePassword=app_rls_pass --set secrets.keycloakClientSecret=secret123   # compose's dev passwords
+# dev.secrets.yaml: the tm.secrets.yaml shape above, filled with compose's dev credentials
+# (config/application.properties; the Flyway password is taskpass)
+helm install tm helm/task-manager -f dev.secrets.yaml --set image.repository=task-manager --set image.tag=local --set image.pullPolicy=Never --set config.datasourceUrl=jdbc:postgresql://$HOST_IP:5433/taskdb --set config.kafkaBootstrapServers=$HOST_IP:29092 --set config.keycloakBaseUrl=http://$HOST_IP:8082
 
 kubectl get pods -w                                  # wait for 1/1 Ready
 kubectl port-forward deploy/tm-task-manager 8091:8091   # actuator: management port, not in the Service
@@ -397,21 +416,24 @@ flowchart LR
     SEC -->|envFrom| APP[task-manager app]
 ```
 
-Re-seal after changing a value (offline, against the committed cert):
+Re-seal after changing a value (offline, against the committed cert). The values come from a gitignored
+`*.secrets.env` file (`KEY=value` per line, taken literally), not `--from-literal`, so they stay out of shell
+history and `ps`. Create it owner-only (`(umask 077 && touch app.secrets.env)`), fill it in an editor, and
+delete it afterwards. `--from-env-file` builds the whole Secret from the file, so it must hold **every** key:
+
 ```bash
-# app secret
+# app.secrets.env: SPRING_DATASOURCE_PASSWORD, SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG (password must equal
+# tfvars kafka_app_password), SPRING_DATA_REDIS_PASSWORD, SPRING_ELASTICSEARCH_PASSWORD, KEYCLOAK_CLIENT_SECRET,
+# OPENAI_API_KEY (may be empty)
 kubectl create secret generic task-manager-task-manager-secret -n task-manager \
-  --from-literal=SPRING_DATASOURCE_PASSWORD=... \
-  --from-literal=SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG=... \   # password must equal tfvars kafka_app_password
-  --from-literal=KEYCLOAK_CLIENT_SECRET=... \
-  --from-literal=OPENAI_API_KEY=... \
+  --from-env-file=app.secrets.env \
   --dry-run=client -o yaml \
   | kubeseal --cert sealed-secrets/tls.crt --format yaml \
   > argocd/secrets/task-manager-sealedsecret.yaml
 
 # migration secret (Flyway's owner-role password only; must equal terraform.tfvars postgres_owner_password)
 kubectl create secret generic task-manager-task-manager-migration-secret -n task-manager \
-  --from-literal=SPRING_FLYWAY_PASSWORD=... \
+  --from-env-file=migration.secrets.env \
   --dry-run=client -o yaml \
   | kubeseal --cert sealed-secrets/tls.crt --format yaml \
   > argocd/secrets/task-manager-migration-sealedsecret.yaml
@@ -869,6 +891,16 @@ spring.ai.vectorstore.pgvector.initialize-schema=false   # the table + RLS come 
 
 > Requires `OPENAI_API_KEY` for the generation step. Embeddings, retrieval, and tenant/owner scoping work
 > without it; only the final answer needs the key.
+
+**Key handling (threat #38).** A leaked key means someone else spends your money, so:
+- Use a **project-scoped** OpenAI key with a **monthly budget limit** set in the OpenAI dashboard. A leak
+  then costs at most that limit.
+- The key is never in the jar (`${OPENAI_API_KEY:}`, checked by `CredentialsNotInJarTest`). On Kubernetes it
+  arrives via the SealedSecret, or for a plain `helm install` via a private values file, never `--set`.
+- The app never logs it: the chat fallback logs only the exception class. Actuator exposes only
+  health, info and prometheus, never `/env`.
+- To rotate: revoke the key in the OpenAI dashboard, re-seal `OPENAI_API_KEY` (see *Secrets* above),
+  bump `secrets.revision`, and apply.
 
 ## 📤 Transactional Outbox
 

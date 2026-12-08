@@ -34,3 +34,7 @@ build/
 
 # Sealed Secrets controller private key (never commit; public cert is committed)
 sealed-secrets/tls.key
+
+# Plaintext secret inputs for helm -f / kubectl --from-env-file (threat #38); never commit
+*.secrets.yaml
+*.secrets.env
