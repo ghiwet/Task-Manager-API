@@ -21,7 +21,7 @@ GitHub Actions runs the build + full test suite on every push and PR (`ci.yml`),
 job (Node 24: `npm ci`, lint, Vitest, `tsc -b` + Vite build). Pushing a version tag
 publishes a container image to GitHub Container Registry (`release.yml`):
 ```bash
-git tag v1.4.0 && git push origin v1.4.0   # → ghcr.io/ghiwet/task-manager-api:1.4.0 (+ :latest)
+git tag v1.4.1 && git push origin v1.4.1   # → ghcr.io/ghiwet/task-manager-api:1.4.1 (+ :latest)
 ```
 
 ## 🔗 Supply Chain (actions, tokens, images)
@@ -86,7 +86,7 @@ secrets:                 # every key is required except openaiApiKey
   openaiApiKey: ...      # optional; the assistant degrades gracefully without it
 ```
 ```bash
-helm install tm helm/task-manager -f tm.secrets.yaml --set image.tag=1.4.0
+helm install tm helm/task-manager -f tm.secrets.yaml --set image.tag=1.4.1
 ```
 
 With `secrets.create=true` the chart still writes these values in plaintext to a Kubernetes Secret and to
@@ -311,6 +311,20 @@ Old SealedSecrets in git history then decrypt only to retired values.
 Releases are cut by tag (`v*`). `release.yml` refuses a tag that doesn't match `pom.xml` and the chart's
 `version`/`appVersion`, so bump all three in one commit first. For a pre-release, set the same suffix in
 all three (e.g. `1.5.0-rc.1`) and tag `v1.5.0-rc.1`.
+
+### 1.4.0 → 1.4.1
+
+Bug fixes; no configuration changes.
+
+- **Task responses.** Creating or updating a task returns the stored row, re-read after the write:
+  `PUT` used to report the version and `updatedAt` from before the update (version 0 after the first
+  update), and timestamps now carry PostgreSQL's microsecond precision, matching a later `GET`.
+- **Redis start script** (compose, kind and tests). The ACL config now lives in a private
+  `/tmp/redis-acl` that every start recreates, so Redis comes back after `docker compose stop`/`start`
+  instead of crash-looping on a leftover file. On kind the changed script updates the `redis-acl`
+  ConfigMap, so the next `terraform apply` restarts Redis: rate-limit buckets and password-change
+  counters reset, and while it restarts the app uses its local rate limiter and refuses password
+  changes (503).
 
 ### 1.3.0 → 1.4.0
 
