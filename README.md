@@ -452,6 +452,34 @@ in pod metadata can be brute-forced by anyone who can read pods.
 > committed. Clone without the key and the committed SealedSecret can't be decrypted — generate your
 > own key and re-seal.
 
+**If the private key may have leaked (threat #45).** The keypair is fixed on purpose, so a recreated kind
+cluster can still decrypt what's in git. The cost is that a leaked key opens every SealedSecret in
+history, so every value it protected must change. The order matters: the controller must hold the new key
+before anything sealed with it is deployed.
+1. **New key, loaded first.** Generate it:
+   `openssl req -x509 -newkey rsa:4096 -nodes -days 3650 -keyout sealed-secrets/tls.key -out sealed-secrets/tls.crt -subj "/CN=sealed-secret/O=sealed-secret"`.
+   Commit the new `tls.crt`. Run `terraform apply` with nothing else changed (it re-seeds the key), then
+   `kubectl -n kube-system rollout restart deploy/sealed-secrets-controller`, because the controller loads
+   keys only at startup. The app keeps running on its existing Secrets.
+2. **New values.** In tfvars: `redis_password`, `elasticsearch_app_password`, `kafka_app_password`,
+   `keycloak_client_secret`, the demo passwords and `postgres_owner_password`. Also pick a new `app_rls`
+   password (it lives only in the app SealedSecret) and a new OpenAI key (revoke the old one in the
+   OpenAI dashboard).
+3. **Re-seal both SealedSecrets in full** from `*.secrets.env` files (see above). Don't use
+   `--merge-into`: it would keep the leaked values of keys you didn't list. Put back the
+   `argocd.argoproj.io/sync-wave: "-1"` annotation. Commit, pin the Application's secrets source to that
+   commit, and bump `secrets.revision`.
+4. **Postgres owner password, last.** Postgres reads `POSTGRES_PASSWORD` only when it first initializes,
+   so set the new value in the running database right before the final apply. `\password` prompts, so
+   nothing lands in history:
+   `kubectl -n task-manager exec -it deploy/postgres -- psql -U taskuser -d taskdb -c '\password taskuser'`.
+5. **`terraform apply`.** Backing services restart onto their new credentials, and Argo CD syncs the
+   re-sealed Secrets, which the controller can now decrypt. The migration Job re-runs with the new
+   Flyway password and sets the new `app_rls` one, and the app pods roll. Expect a short disruption
+   while this settles.
+
+Old SealedSecrets in git history then decrypt only to retired values.
+
 ### 🧪 Running Tests
 `./mvnw test`
 
