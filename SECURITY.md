@@ -67,5 +67,13 @@ says what a production setup would do instead.
 
 ## Reporting a vulnerability
 
-Please don't put details in a public issue. Open an issue that only asks for a private contact, and the
-details can follow privately. This is a portfolio project, so fixes are best effort.
+Please report privately through GitHub: **[Report a vulnerability](https://github.com/ghiwet/Task-Manager-API/security/advisories/new)**
+(the repository's **Security** tab). Don't open a public issue or pull request for a security problem.
+
+Include the affected endpoint or component, steps to reproduce, and the impact you expect. Reports
+stay private while they're looked into. A confirmed issue is fixed and published as an advisory that
+credits you, unless you'd rather not be named. If a report matches an accepted risk above, or won't be
+fixed, you'll get a reply saying why before it's closed.
+
+This is a portfolio project: fixes are best effort, with no response-time commitment. Supported: the
+latest `v*` release and `main`.
