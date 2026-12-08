@@ -26,13 +26,13 @@ spec:
     # image.digest to the cosign-signed digest in its release notes (threat #48; a re-pushed tag changes
     # nothing that runs).
     - repoURL: https://github.com/ghiwet/Task-Manager-API
-      targetRevision: 3ef8c574e62613131397e28f35e9cc50500cbc33   # v1.4.0, the image.tag below
+      targetRevision: c3378e3ac0387f5eecee8f0f1bcf9ad9bd1a3c3e   # v1.4.1, the image.tag below
       path: helm/task-manager
       helm:
         valuesObject:
           image:
-            tag: "1.4.0"
-            digest: "sha256:085ea10fc3e4aae501bbe7b4b7bd54498a5f72a6623cbdfc42db28e0a041f6b1"
+            tag: "1.4.1"
+            digest: "sha256:ffaddf3cb6244f7373416381e76ffe22ad9600a40977f4a1ce3f74b63e1d26da"
           secrets:
             create: false
             revision: "4"             # bump after re-sealing (with the secrets source's SHA): re-runs the migration, rolls the pods
