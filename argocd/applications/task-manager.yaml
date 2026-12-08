@@ -18,7 +18,7 @@ spec:
     # The app's Secret, decrypted from the committed SealedSecret (annotated sync-wave "-1", so it
     # syncs and the controller unseals it before the app pods that consume it via envFrom).
     - repoURL: https://github.com/ghiwet/Task-Manager-API
-      targetRevision: 52d0d8eebd9b4858cfaae5aeaa3d4a939448494c   # the commit with the current SealedSecrets
+      targetRevision: d8659d0018f5b0fb11004e56b65c723ae4a8187c   # the commit with the current SealedSecrets
       path: argocd/secrets
     # The application itself, via its Helm chart. `secrets.create=false` renders no plaintext Secret;
     # the Secret comes from the SealedSecret above. The chart defaults already point config at the
@@ -35,7 +35,7 @@ spec:
             digest: "sha256:b0361dfeb2bcc08493f06e891c455ef9e44373be2ccd92b013738faaeef03b03"
           secrets:
             create: false
-            revision: "3"             # bump after re-sealing (with the secrets source's SHA): re-runs the migration, rolls the pods
+            revision: "4"             # bump after re-sealing (with the secrets source's SHA): re-runs the migration, rolls the pods
   destination:
     server: https://kubernetes.default.svc
     namespace: task-manager           # same namespace as the backing services (created by Terraform)
