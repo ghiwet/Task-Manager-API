@@ -170,6 +170,12 @@ Local dashboards (Grafana, Prometheus, Tempo, Kafka UI) are listed in [Observabi
 ## 🌱 Branch Info
 
 - **`main`** — the full application: OAuth2/JWT, multi-tenancy, Kafka outbox, Redis, Elasticsearch, AI assistant, observability, CI/CD, Helm, Terraform, Argo CD/GitOps (documented here and in [docs/](docs/))
-- **`basic`** — a simpler variant using basic auth with JDBC users
-- **`form`** — form login with a Thymeleaf login page
-- **`terraform-deploy`** — the same application as `main`, but deployed by Terraform directly via a Helm release (push-based CD) instead of Argo CD/GitOps — a frozen snapshot of the pre-GitOps deployment approach
+
+The other branches are earlier points in `main`'s history, kept to show how the project grew. They are
+frozen and miss later features and security fixes, so don't deploy them:
+
+- **`basic-authentication`** (June 2025) — the first version: HTTP Basic auth, users stored in the database
+- **`form-based-authentication`** (June 2025) — form login with a Thymeleaf login page
+- **`oauth2-based-authentication`** (June 2025) — the first OAuth2 login (Google, GitHub, Keycloak)
+- **`terraform-deploy`** (July 2026, v1.0.1) — Terraform deploying the app directly with a Helm release
+  (push-based CD), before the move to Argo CD/GitOps
