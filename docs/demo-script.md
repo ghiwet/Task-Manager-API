@@ -24,7 +24,8 @@ Prometheus `:9090` · Alertmanager `:9093`.
 
 **One-liner to open with:** *"It's a task manager — but the point isn't the CRUD, it's that it's built
 like a production service: multi-tenant with database-enforced isolation, event-driven with no lost
-events, fully observed with SLOs, and shipped via GitOps."*
+events, fully observed with SLOs, shipped via GitOps, and threat-modelled with every fix proven by a
+test."*
 
 ---
 
@@ -52,7 +53,8 @@ events, fully observed with SLOs, and shipped via GitOps."*
 - Say: *"Every task change writes to the DB and an outbox table in the **same transaction**, so they
   commit atomically. A relay ships them to Kafka; idempotent consumers keep the search index and
   embeddings in sync — no dual-write, no lost events."*
-- Show: the Architecture diagram in the README (outbox flow), or Kafka UI (`:8085`) → `task-events`.
+- Show: the Architecture diagram in the README (outbox flow), or Kafka UI (`:8083`, admin/kafka-ui-dev) →
+  `task-events` (events carry ids only, no task text).
 
 **C. Observability — one request, one trace** *(SRE signal)*
 - Grafana → **Explore → Tempo** → find a recent trace of `POST /api/v1/tasks`.
@@ -60,6 +62,14 @@ events, fully observed with SLOs, and shipped via GitOps."*
   trace across the async hop."*
 - Then Grafana → the **SLO dashboard** ("Task Manager — SLOs & Error Budgets"): availability/latency
   SLIs, error-budget gauges, burn-rate panels. 📸 both.
+
+**D. Security, proven** *(AppSec signal)*
+- Say: *"I threat-modelled it with STRIDE: 58 threats, 50 mitigated, 8 accepted with written reasons.
+  Every fix has a test, and I checked each test by breaking the fix on purpose and watching it fail."*
+- Show: [SECURITY.md](../SECURITY.md), then two or three lines from section 7 of [demo.md](demo.md):
+  `/tasks/all` as `admin1` returns 0 of `user1`'s tasks (row-level security), `?size=5000` comes back
+  as 100, `q=-report` is plain text, not "NOT report".
+- Pick one story to tell (see [case-studies.md](case-studies.md)).
 
 ---
 
@@ -104,7 +114,12 @@ a Tempo trace · Argo CD Synced/Healthy · a firing burn-rate alert.
   tenants; the DB is the last line.
 - **"How do you avoid lost events?"** Transactional outbox — the event commits with the DB change; a
   crash between relay-send and mark-published just redelivers, and consumers are idempotent.
-- **"Owner is the username — isn't `sub` safer?"** Yes, `sub` is immutable; I chose username for
-  readability and noted the rename tradeoff. Easy to switch back.
-- **"How is this tested?"** ~60 integration tests on real Postgres/Kafka/ES via Testcontainers; RLS
-  tests actually run as the `app_rls` role; alert rules unit-tested with `promtool`.
+- **"Owner is the username — isn't `sub` safer?"** Yes, `sub` is immutable. Users can't rename themselves
+  in Keycloak (a test pins that), so the remaining gap is an admin re-creating a deleted username. It's
+  threat #56, accepted with that reason; switching to `sub` is a data migration.
+- **"How is this tested?"** ~400 tests, mostly integration tests on real Postgres, Redis,
+  Elasticsearch and Kafka via Testcontainers; RLS tests run as the `app_rls` role; alert rules are
+  unit-tested with `promtool`; config and workflows are guarded by source-scan tests.
+- **"How do you know a security test works?"** Negative controls: I break the fix (revert it, add the
+  inline script, give the model a tool) and the test must fail. Several reviews caught tests that
+  couldn't fail; those were rewritten.

@@ -57,8 +57,8 @@ export function listTasks(page = 0, size = 20): Promise<Page<Task>> {
 export function useCreateTask() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (t: TaskCreate) => createTask(t),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['tasks'] }),
+    mutationFn: (task: TaskCreate) => createTask(task),
+    onSuccess: () => qc.invalidateQueries({ queryKey: TASKS_KEY }),
   });
 }
 ```
@@ -80,8 +80,9 @@ client — not a second backend.
   endpoints are locked down with method security."
 - **Tenancy** — "Multi-tenancy is enforced by Postgres row-level security, not just app code — an admin
   only ever sees their own tenant." *(Show: `admin1`/tenant-b sees tenant-b; `user1`/tenant-a invisible.)*
-- **Search** — "Elasticsearch, kept in sync event-driven off a Kafka outbox — never a dual-write — and
-  highlights are HTML-escaped server-side."
+- **Search** — "Elasticsearch, kept in sync event-driven off a Kafka outbox — never a dual-write.
+  Highlights are HTML-escaped server-side, and the client turns only the `<em>` match markers into
+  markup; everything else renders as text."
 
 📸 Swagger UI · the admin cross-user list
 
@@ -113,7 +114,12 @@ hook (code) · Swagger UI · a Tempo trace.
 - **"How do you manage server state?"** TanStack Query — caching + invalidation on mutation. No Redux;
   this app doesn't need global client state.
 - **"How's the token handled?"** PKCE via `react-oidc-context`; the API client pulls the current access
-  token from a provider set in an effect and sends it as a Bearer header. Silent renew keeps it fresh.
+  token from a provider and sends it as a Bearer header. Tokens live in memory only, never in
+  `localStorage`, so an injected script can't read them from storage; a reload means signing in again
+  (Keycloak's SSO session skips the password).
+- **"What stops XSS?"** Everything renders as React text, search highlights included (only `<em>` is
+  treated as markup); a test fails on any HTML sink like `dangerouslySetInnerHTML`; and the production
+  build ships a strict CSP (no inline scripts).
 - **"Why not Next.js?"** The backend is Spring Boot — a Node SSR layer would be redundant. A Vite SPA is
   the honest fit; I'd reach for Next.js where SSR / server components actually earn their place.
 - **"Type safety across the stack?"** TS interfaces mirror the Java DTOs and the API client is fully
