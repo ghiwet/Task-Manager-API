@@ -607,6 +607,15 @@ stream — `TaskSearchIndexConsumer` upserts/deletes by id (no dual-write, like 
 is unavailable the app still runs and search returns empty rather than erroring. This is distinct from
 the AI assistant's **semantic** search (pgvector) — keyword/faceted vs. meaning-based.
 
+**Query cost (threat #31).** `q` only ever goes into a `multi_match` (bool_prefix) query, which treats it as
+plain words, never into `query_string`. So `*`, `/regex/`, `~` fuzzy operators, `AND/NOT` and `field:` in it
+are ordinary text, and a caller can't trigger leading-wildcard or regex scans. `q` is capped at 200
+characters (longer is a 400). Each search has a 2s server-side timeout. Past it, Elasticsearch returns
+the hits it has collected so far, which fits a search that is best-effort anyway.
+`TaskSearchQueryShapeTest` pins the query structure and the timeout. `TaskSearchTest` checks against real
+Elasticsearch that `-budget` finds the "budget" task and that `*` and `/.*/` match nothing. As
+`query_string` or `simple_query_string` syntax, all three would mean something else.
+
 ### 🔑 Kafka Authentication (SASL/SCRAM)
 
 The broker requires **SASL_PLAINTEXT / SCRAM-SHA-512** in both docker-compose and the Terraform/Kubernetes

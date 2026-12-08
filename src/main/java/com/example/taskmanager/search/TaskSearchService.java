@@ -20,6 +20,7 @@ import org.springframework.data.elasticsearch.core.query.highlight.HighlightFiel
 import org.springframework.data.elasticsearch.core.query.highlight.HighlightParameters;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -32,11 +33,20 @@ import java.util.List;
  * can't pass a tenant, and every query's filters start from {@link #currentTenantFilter}, the tenant
  * bound in {@link TenantContext}. With no tenant bound that is the unresolved sentinel, which
  * matches no document, so a missing tenant fails closed instead of searching every tenant.
+ *
+ * <p>Threat #31: the user's text only ever goes into a {@code multi_match} (bool_prefix) query, which
+ * treats it as plain words. It never reaches {@code query_string}, so wildcards, regexes, fuzzy
+ * operators and field names in it are just text. The controller caps its length, and each search has
+ * a server-side {@link #SEARCH_TIMEOUT}: past it ES returns the hits collected so far, which this
+ * best-effort search accepts (Spring Data doesn't expose {@code timed_out}). The client's socket timeout
+ * stays at its default, since the same client also writes the index and a skipped write isn't retried.
  */
 @Service
 public class TaskSearchService {
 
     private static final Logger log = LoggerFactory.getLogger(TaskSearchService.class);
+    // ES stops collecting hits after this and returns what it has.
+    static final Duration SEARCH_TIMEOUT = Duration.ofSeconds(2);
 
     private final ElasticsearchOperations operations;
 
@@ -68,6 +78,7 @@ public class TaskSearchService {
         NativeQuery nativeQuery = NativeQuery.builder()
                 .withQuery(boolQuery)
                 .withPageable(pageable)
+                .withTimeout(SEARCH_TIMEOUT)
                 .withHighlightQuery(new HighlightQuery(highlight, TaskDocument.class))
                 .build();
 

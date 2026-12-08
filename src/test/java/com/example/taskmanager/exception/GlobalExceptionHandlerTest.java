@@ -27,6 +27,15 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void methodValidationFailureIsBadRequestWithoutEchoingTheValue() {
+        ProblemDetail problem = handler.handleConstraintViolation(
+                new jakarta.validation.ConstraintViolationException("search.q: size must be between 0 and 200 (secret-query)", java.util.Set.of()));
+
+        assertEquals(HttpStatus.BAD_REQUEST.value(), problem.getStatus());
+        assertFalse(String.valueOf(problem.getDetail()).contains("secret-query"));
+    }
+
+    @Test
     void optimisticLockFailureMapsToConflict() {
         ProblemDetail problem = handler.handleOptimisticLock(
                 new ObjectOptimisticLockingFailureException("Task", 1L));

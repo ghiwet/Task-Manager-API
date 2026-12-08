@@ -169,6 +169,35 @@ class TaskSearchTest extends AbstractIntegrationTest {
         });
     }
 
+    @Test
+    void querySyntaxIsPlainText() {
+        // Threat #31: each q below means something else as query_string/simple_query_string syntax.
+        repository.saveAll(List.of(doc("70", "erin", "tenant-d", "budget review", "q3"), doc("71", "erin", "tenant-d", "zebra", "z")));
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            // Negation as syntax would exclude 70 (and return 71); as a word it finds 70 only.
+            assertThat(ids("-budget")).containsExactly(70L);
+            assertThat(ids("budget AND NOT review")).containsExactly(70L);
+            // A wildcard/regex as syntax matches both; as text it holds no word and matches nothing.
+            assertThat(ids("*")).isEmpty();
+            assertThat(ids("/.*/")).isEmpty();
+            assertThat(ids("zebra")).containsExactly(71L); // and the search itself works
+        });
+    }
+
+    @Test
+    void overlongQueryIsBadRequest() throws Exception {
+        var alice = jwt().jwt(j -> j.subject("alice").claim("preferred_username", "alice").claim("tenant_id", "tenant-a"))
+                .authorities(new SimpleGrantedAuthority("ROLE_USER"), new SimpleGrantedAuthority("ROLE_ADMIN"));
+        String max = "a".repeat(TaskSearchController.MAX_QUERY_LENGTH);
+        mockMvc.perform(get("/api/v1/tasks/search").param("q", max).with(alice)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/tasks/search").param("q", max + "a").with(alice)).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/tasks/search/all").param("q", max + "a").with(alice)).andExpect(status().isBadRequest());
+    }
+
+    private List<Long> ids(String q) {
+        return searchIn("tenant-d", q, null, "erin").results().stream().map(TaskSearchResult::id).toList();
+    }
+
     // Awaitility polls on its own thread, so bind the tenant where the search actually runs.
     private TaskSearchResponse searchIn(String tenant, String q, Boolean completed, String owner) {
         if (tenant != null) {

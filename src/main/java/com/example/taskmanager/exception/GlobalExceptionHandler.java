@@ -1,6 +1,7 @@
 package com.example.taskmanager.exception;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
@@ -150,6 +151,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         // The cause can quote row values (threat #35), so only at debug.
         log.debug("Constraint violation", ex);
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "The request conflicts with existing data.");
+    }
+
+    // Method validation via @Validated/AOP (Spring MVC's own path is HandlerMethodValidationException);
+    // the detail never echoes the rejected value.
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ProblemDetail handleConstraintViolation(ConstraintViolationException ex) {
+        meterRegistry.counter("http.errors.total", "type", "ConstraintViolationException", "status", "400").increment();
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Invalid request parameter.");
     }
 
     @ExceptionHandler(Exception.class)
