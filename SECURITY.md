@@ -7,7 +7,7 @@ it, and the test was checked by breaking the fix (a *negative control*). What a 
 verified live on docker-compose or kind.
 
 - Threat model (OWASP Threat Dragon): [`ThreatDragonModels/Task_manager_threat_model/`](ThreatDragonModels/Task_manager_threat_model/Task_manager_threat_model.json)
-- Design details per area: [README](README.md)
+- Design details per area: [README → Documentation](README.md#-documentation)
 
 ## How a fix is proven
 
@@ -59,7 +59,7 @@ says what a production setup would do instead.
 | 26 | JDBC without TLS, unencrypted volumes | Single kind cluster; RLS holds regardless of transport |
 | 40 | Plain HTTP | Only localhost; HSTS is sent and applies once served over HTTPS |
 | 41 | Task text sent to OpenAI | Optional and off by default; only the caller's own top 5 tasks are sent |
-| 45 | Fixed Sealed Secrets key | Lets a recreated cluster decrypt git; key-leak [runbook](README.md#-secrets-sealed-secrets) |
+| 45 | Fixed Sealed Secrets key | Lets a recreated cluster decrypt git; key-leak [runbook](docs/deployment.md#-secrets-sealed-secrets) |
 | 50 | Secrets readable cluster-wide | Single-admin kind cluster; app and migration secrets already split |
 | 56 | Ownership keyed on username, not `sub` | Users can't change their username in Keycloak; moving to `sub` is a data migration. Residual: an admin who deletes a user and re-creates the name hands over that user's tasks |
 | 57 | Stored password hashes | Kept to show hardened credential handling; no login path uses them |

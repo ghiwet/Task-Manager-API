@@ -9,6 +9,8 @@ JWT-protected API cross-origin.
 - **Features** — sign-in/out, task list, create, complete-toggle, delete, prefix full-text search with
   highlighting, and (for admins) an "All tasks" view over the whole tenant
 
+> Deliberately thin: it demonstrates React/TS + OIDC-PKCE against a secured API, not a frontend showcase.
+
 ## Security
 
 - **Tokens in memory** (threat #4) — the OIDC user store is `InMemoryWebStorage`, so access, refresh and ID
@@ -20,6 +22,8 @@ JWT-protected API cross-origin.
   origins from `VITE_API_BASE` / `VITE_KEYCLOAK_AUTHORITY` (an empty or relative API base is same-origin). The
   dev server has none (Vite's HMR preamble is
   inline). A meta tag can't set `frame-ancestors`; a host serving the build should send the policy as a header.
+- **Search highlights are never HTML** (threat #3) — `parseHighlight` treats only the `<em>` match markers as
+  markup and React renders everything else as text, so a task title like `<img onerror=…>` shows up literally.
 - **No HTML sinks** (threats #3, #5) — everything renders as React text; `src/security/htmlSinks.test.ts`
   fails if a source adds `dangerouslySetInnerHTML`, `innerHTML`, `srcdoc`, `eval`, string timers, `javascript:`
   URLs and the like. It can't see a link built from data, so review any `href` from user input.
@@ -33,7 +37,8 @@ npm run dev                    # http://localhost:5173
 ```
 
 Needs the backing services (`docker compose up -d`) and the API (`./mvnw spring-boot:run`) up, so Keycloak
-(`:8082`) and the API (`:8080`) are reachable. Sign in with a dev user (e.g. `user1` / `userpass`, or
+(`:8082`) and the API (`:8080`) are reachable. The SPA's tokens carry the `tenant_id` claim, so RLS scopes
+results to the signed-in user's tenant. Sign in with a dev user (e.g. `user1` / `userpass`, or
 `admin1` / `adminpass` for the admin view). These are docker-compose's dev values; the kind realm uses its own from `terraform.tfvars`.
 
 ## Scripts
