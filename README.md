@@ -57,6 +57,9 @@ flowchart LR
 A full terminal walkthrough — real `curl` requests and responses (auth → create → full-text search →
 AI assistant → custom metrics) — is in **[docs/demo.md](docs/demo.md)**.
 
+**Security:** [SECURITY.md](SECURITY.md) summarizes the threat model (58 threats, 50 mitigated, 8 accepted)
+and how each fix is proven.
+
 ---
 
 ## 🏗️ Tech Stack
