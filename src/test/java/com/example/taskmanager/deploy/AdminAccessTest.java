@@ -6,6 +6,7 @@ import org.yaml.snakeyaml.Yaml;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -44,10 +45,37 @@ class AdminAccessTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void composePublishesEveryPortOnLoopbackOnly() throws IOException {
+        // Threat #36: the UIs have no real login and the data stores' dev credentials are committed, so no
+        // service may listen beyond this machine (kind pods still reach them via host.docker.internal).
+        Map<String, Object> compose = new Yaml().load(Files.readString(Path.of("docker-compose.yml")));
+        Map<String, Map<String, Object>> services = (Map<String, Map<String, Object>>) compose.get("services");
+        List<String> exposed = new ArrayList<>();
+        services.forEach((name, service) -> {
+            if ("host".equals(service.get("network_mode"))) {
+                exposed.add(name + " network_mode: host");
+            }
+            for (Object port : (List<Object>) service.getOrDefault("ports", List.of())) {
+                if (!loopbackOnly(port)) {
+                    exposed.add(name + " " + port);
+                }
+            }
+        });
+        assertThat(exposed).as("ports reachable beyond this machine").isEmpty();
+        assertThat(services.keySet()).contains("grafana", "prometheus", "alertmanager", "tempo", "postgres", "kafka");
+    }
+
+    // Short syntax "127.0.0.1:3000:3000" / "[::1]:3000:3000", or long syntax with host_ip.
+    private static boolean loopbackOnly(Object port) {
+        String hostIp = port instanceof Map<?, ?> longSyntax ? String.valueOf(longSyntax.get("host_ip")) + ":" : String.valueOf(port);
+        return hostIp.startsWith("127.0.0.1:") || hostIp.startsWith("[::1]:") || hostIp.startsWith("::1:");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void composeKeycloakDevAdminIsLocalOnly() throws IOException {
         Map<String, Object> compose = new Yaml().load(Files.readString(Path.of("docker-compose.yml")));
         Map<String, Object> keycloak = (Map<String, Object>) ((Map<String, Object>) compose.get("services")).get("keycloak");
-        assertThat((List<String>) keycloak.get("ports")).as("keycloak ports").allMatch(p -> p.startsWith("127.0.0.1:"));
         assertThat((Map<String, Object>) keycloak.get("environment")).containsKeys("KC_BOOTSTRAP_ADMIN_USERNAME", "KC_BOOTSTRAP_ADMIN_PASSWORD")
                 .doesNotContainKeys("KEYCLOAK_ADMIN", "KEYCLOAK_ADMIN_PASSWORD");
     }

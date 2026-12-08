@@ -275,16 +275,19 @@ are enabled, health details are hidden from anonymous callers, and probes aren't
 Validate without a cluster: `helm lint helm/task-manager` and `helm template tm helm/task-manager`.
 
 **Try it locally with [kind](https://kind.sigs.k8s.io/):** build the image, load it into the cluster,
-and point the chart at the backing services from `docker compose up -d` (reachable at your host IP).
+and point the chart at the backing services from `docker compose up -d`. Compose publishes them on
+`127.0.0.1` only, and pods reach them through `host.docker.internal`. That works on Docker Desktop
+(macOS/Windows). On Linux, containers can't reach ports bound to the host's loopback, so use the Terraform
+kind deploy there, which runs the backing services in-cluster.
 ```bash
 kind create cluster --name tm
 ./mvnw package -DskipTests && docker build -t task-manager:local .
 kind load docker-image task-manager:local --name tm
 
-HOST_IP=$(ipconfig getifaddr en0)   # macOS; use `hostname -I` on Linux
+H=host.docker.internal
 # dev.secrets.yaml: the tm.secrets.yaml shape above, filled with compose's dev credentials
 # (config/application.properties; the Flyway password is taskpass)
-helm install tm helm/task-manager -f dev.secrets.yaml --set image.repository=task-manager --set image.tag=local --set image.pullPolicy=Never --set config.datasourceUrl=jdbc:postgresql://$HOST_IP:5433/taskdb --set config.kafkaBootstrapServers=$HOST_IP:29092 --set config.keycloakBaseUrl=http://$HOST_IP:8082
+helm install tm helm/task-manager -f dev.secrets.yaml --set image.repository=task-manager --set image.tag=local --set image.pullPolicy=Never --set config.datasourceUrl=jdbc:postgresql://$H:5433/taskdb --set config.kafkaBootstrapServers=$H:29092 --set config.keycloakBaseUrl=http://$H:8082
 
 kubectl get pods -w                                  # wait for 1/1 Ready
 kubectl port-forward deploy/tm-task-manager 8091:8091   # actuator: management port, not in the Service
@@ -460,6 +463,15 @@ Tests use Testcontainers (PostgreSQL) and EmbeddedKafka — no external services
 ### 📊 Kafka UI
 `http://localhost:8083` (admin/kafka-ui-dev) — local debugging only: bound to localhost, behind a login form,
 and read-only (threat #33). Task events carry ids only, so no task content is visible.
+
+> **Local only (threat #36).** Compose publishes **every** port on `127.0.0.1`. The UIs have no real login
+> (Prometheus, Alertmanager, Tempo and its OTLP receivers, Grafana's dev `admin/admin`, Adminer, kafka-ui,
+> Keycloak's dev console), and the data stores' dev credentials are committed to this repo, so on a LAN
+> they would protect nothing. Other machines on your network can't reach any of them. Containers and
+> kind pods still can, via `host.docker.internal`. `AdminAccessTest` fails if a service publishes a port
+> on another interface or uses host networking. This stops other machines, not other processes on yours:
+> anything local can still use these dev services. The kind/GitOps deploy doesn't run the observability
+> stack at all.
 
 ### 📈 Prometheus
 `http://localhost:9090`

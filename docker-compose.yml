@@ -43,7 +43,7 @@ services:
       POSTGRES_USER: taskuser
       POSTGRES_PASSWORD: taskpass
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
 
@@ -61,7 +61,7 @@ services:
     volumes:
       - ./redis/start-with-acl.sh:/usr/local/bin/start-with-acl.sh:ro
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
   # Security on (threat #30): anonymous requests get 401 and the app logs in as taskmanager-app,
   # created at startup by elasticsearch/start-with-app-user.sh with the role in roles.yml. The
@@ -82,14 +82,14 @@ services:
       - ./elasticsearch/roles.yml:/usr/share/elasticsearch/config/roles.yml:ro
       - ./elasticsearch/start-with-app-user.sh:/usr/local/bin/start-with-app-user.sh:ro
     ports:
-      - "9200:9200"
+      - "127.0.0.1:9200:9200"
 
   adminer:
     image: adminer:6.3.1@sha256:7fee0b5a0992f5641b47d4dc788468dbf044fd0487a57500b349f135dbd65886
     container_name: taskmanager_adminer
     restart: always
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
@@ -168,7 +168,7 @@ services:
     environment:
       <<: *kafka-common-env
     ports:
-      - "29092:29092"
+      - "127.0.0.1:29092:29092"
     volumes:
       - kafka_data:/var/lib/kafka/data
       - ./kafka/kafka_server_jaas.conf:/etc/kafka/secrets/kafka_server_jaas.conf:ro
@@ -200,7 +200,7 @@ services:
     container_name: taskmanager_prometheus
     restart: always
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/prometheus/rules:/etc/prometheus/rules:ro
@@ -215,7 +215,7 @@ services:
     container_name: taskmanager_alertmanager
     restart: always
     ports:
-      - "9093:9093"
+      - "127.0.0.1:9093:9093"
     volumes:
       - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager_data:/alertmanager
@@ -226,9 +226,9 @@ services:
     restart: always
     command: ["-config.file=/etc/tempo.yaml"]
     ports:
-      - "3200:3200"   # Tempo query API (Grafana datasource)
-      - "4318:4318"   # OTLP/HTTP receiver (app exports spans here)
-      - "4317:4317"   # OTLP/gRPC receiver
+      - "127.0.0.1:3200:3200"   # Tempo query API (Grafana datasource)
+      - "127.0.0.1:4318:4318"   # OTLP/HTTP receiver (app exports spans here)
+      - "127.0.0.1:4317:4317"   # OTLP/gRPC receiver
     volumes:
       - ./observability/tempo/tempo.yaml:/etc/tempo.yaml:ro
       - tempo_data:/var/tempo
@@ -238,8 +238,9 @@ services:
     container_name: taskmanager_grafana
     restart: always
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
+      # Dev admin/admin; reachable only from this machine (port bound to 127.0.0.1, threat #36).
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/task-manager-dashboard.json
