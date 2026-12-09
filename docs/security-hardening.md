@@ -19,7 +19,7 @@ realm issued to any other client, such as `admin-cli`, would be accepted. Keyclo
 Keycloak locks an account temporarily after **5** failed logins (60s, growing to 15 min; failures reset after
 12h; no permanent lockout), and a locked account gets the same `Invalid user credentials` error as a wrong
 password, so lockouts don't reveal which usernames exist (threat #1). Admins unlock a user under
-*Users → user → Brute force*.
+*Users → user → Brute force*. Proof: `KeycloakRealmExportTest` pins these settings.
 
 > An existing Keycloak keeps its old realm: `--import-realm` skips realms that already exist. To pick up a
 > realm change, recreate it: `docker compose up -d --force-recreate keycloak` on compose,

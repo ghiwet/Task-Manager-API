@@ -185,6 +185,21 @@ class KeycloakRealmExportTest {
     }
 
     @Test
+    void bruteForceDetectionLocksAccountsTemporarily() {
+        // Threat #1, the values docs/security-hardening.md states: temporary lockout (a permanent one lets anyone
+        // lock a user out; a missing key is Keycloak's default, off), a failure count kept 12h so slow spraying
+        // still adds up, and a wait for logins scripted faster than one a second.
+        assertThat(REALM.path("bruteForceProtected").asBoolean(false)).as("brute-force detection").isTrue();
+        assertThat(REALM.path("permanentLockout").asBoolean(false)).as("permanent lockout").isFalse();
+        assertThat(REALM.path("failureFactor").asInt()).as("failures before lockout").isEqualTo(5);
+        assertThat(REALM.path("waitIncrementSeconds").asInt()).as("first lockout seconds").isEqualTo(60);
+        assertThat(REALM.path("maxFailureWaitSeconds").asInt()).as("longest lockout seconds").isEqualTo(900);
+        assertThat(REALM.path("maxDeltaTimeSeconds").asInt()).as("failure count kept, seconds").isEqualTo(43_200);
+        assertThat(REALM.path("quickLoginCheckMilliSeconds").asInt()).as("quick-login window ms").isEqualTo(1000);
+        assertThat(REALM.path("minimumQuickLoginWaitSeconds").asInt()).as("quick-login wait seconds").isEqualTo(60);
+    }
+
+    @Test
     void tokensAreShortLivedAndRefreshTokensRotate() {
         assertThat(REALM.path("accessTokenLifespan").asInt(Integer.MAX_VALUE)).as("access token seconds").isBetween(1, 300);
         assertThat(REALM.path("revokeRefreshToken").asBoolean(false)).as("refresh token rotation").isTrue();

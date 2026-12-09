@@ -25,9 +25,10 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * Verifies event-driven indexing: a CREATED task event lands in Elasticsearch, and a DELETED event
- * removes it. Also verifies a forged event (no backing row in Postgres) is dropped rather than
- * indexed, since the consumer reloads from the database instead of trusting the event payload.
- * Brings up its own Elasticsearch container so the rest of the suite stays lean.
+ * removes it. Threat #23: a forged CREATED event (no backing row in Postgres) indexes nothing, since the
+ * consumer reloads from the database, and a DELETED event claiming another tenant leaves the document,
+ * since Elasticsearch has no RLS and the indexer checks the document's own tenant. Runs against the
+ * suite's shared secured Elasticsearch.
  */
 @SpringBootTest
 @Import(TestcontainersConfig.class)
@@ -82,6 +83,24 @@ class TaskSearchIndexTest extends AbstractIntegrationTest {
         // Give the (non-)write a moment, then assert it never lands.
         await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted(() ->
                 assertThat(repository.findById(String.valueOf(forgedTaskId))).isEmpty());
+    }
+
+    @Test
+    void forgedDeleteFromAnotherTenantLeavesTheDocument() {
+        // Threat #23: Elasticsearch has no RLS and the row is gone by delete time, so the indexer checks the
+        // indexed document's own tenant; a delete event claiming tenant-b can't remove tenant-a's document.
+        Long taskId = persistTask("pay rent", "tenant-a", "alice");
+        consumer.onTaskEvent(record(event(TaskEventType.CREATED, taskId, "tenant-a")));
+        assertThat(repository.findById(String.valueOf(taskId))).isPresent();
+        // As in a real delete, the row is already gone, so only the document's own tenant can decide.
+        taskRepository.deleteById(taskId);
+
+        consumer.onTaskEvent(record(event(TaskEventType.DELETED, taskId, "tenant-b")));
+        assertThat(repository.findById(String.valueOf(taskId))).as("forged delete refused").isPresent();
+
+        // The matching tenant's delete works, so the refusal above came from the guard, not a failed delete.
+        consumer.onTaskEvent(record(event(TaskEventType.DELETED, taskId, "tenant-a")));
+        assertThat(repository.findById(String.valueOf(taskId))).as("genuine delete applied").isEmpty();
     }
 
     private Long persistTask(String title, String tenantId, String owner) {
