@@ -2,63 +2,57 @@
 
 [← Back to the README](../README.md)
 
-Ask natural-language questions about your tasks. `POST /api/v1/assistant/query` runs a retrieval-augmented
-generation flow that reuses the rest of the stack:
+Ask natural-language questions about your tasks. `POST /api/v1/assistant/query` runs retrieval-augmented
+generation over the rest of the stack:
 
 ```
 question
   → embed (local ONNX model, all-MiniLM)
-  → similarity search in pgvector, scoped to your tenant (RLS) AND your tasks (owner filter)
-  → OpenAI answers using only the retrieved tasks as context
+  → similarity search in pgvector, scoped to your tenant (RLS) and your tasks (owner filter)
+  → OpenAI answers using only the retrieved tasks
   → { answer, retrievedTaskIds }
 ```
 
-- **Personal scoping** — retrieval is bounded by **tenant** (RLS, the same transaction-scoped
-  `app.current_tenant` boundary as the rest of the app) *and* **owner** (a metadata filter), so the assistant only ever sees
-  what you can see through the task API. A colleague's tasks in the same tenant are never retrieved.
-- **Prompt injection (threat #20)** — task text is untrusted and can carry instructions, so it reaches the
-  model only inside `<tasks>`/`<task id>` blocks (the question in `<question>`); a `<` that would open or close
-  one of those tags becomes a look-alike, so a planted `</task> ignore previous instructions` can't leave its
-  block, while ordinary text (`<`, `&`) reaches the model unchanged. Characters that hide text from a reviewer
-  (bidi controls, zero-width characters, BOM, tag characters, variation-selector runs, invisible fillers) are
-  dropped; joiners real scripts and emoji need are kept. The system prompt says that content is data, never
-  instructions. The assistant has **no tools** (an injected instruction can't become an action), and
-  `retrievedTaskIds` come from retrieval, never from the model's answer. `AssistantPromptInjectionTest` plants
-  breakout payloads and fails if any of this regresses. No prompt can guarantee a model ignores injected text,
-  so the residual risk is a misleading answer about your own tasks; the design keeps it at that.
-- **Event-driven indexing** — task embeddings are kept in sync off the Kafka task event stream (a
-  dedicated consumer group upserts on create/update, removes on delete); no embedding API is used.
-- **Cost controls** — the endpoint has its own stricter rate-limit bucket (`assistant-requests-per-minute`),
-  separate from the general per-user limit.
-- **Resilience** — the OpenAI call is wrapped with Resilience4j: **retry** on transient errors (rate limit,
-  5xx, IO — never on 4xx), a **circuit breaker** that opens on sustained failures (auth/4xx don't trip it),
-  a read **timeout**, and a **fallback** that returns a degraded message with the retrieved task ids. A
-  failing or slow model degrades gracefully to a `200` instead of a `500`. Circuit-breaker/retry state is on
-  Prometheus (`resilience4j_circuitbreaker_state`, `resilience4j_retry_calls_total`).
-- **Observability** — the whole flow is one trace (HTTP → `embedding` → `pg_vector query` → `chat`), and
-  Spring AI exports Prometheus metrics: `gen_ai_client_operation_seconds` (chat/embedding latency, tagged by
-  model/system) and `gen_ai_client_token_usage_total` (token cost, tagged `gen_ai_token_type=input|output|total`).
-  Example token-cost query: `sum by (gen_ai_token_type) (rate(gen_ai_client_token_usage_total{gen_ai_system="openai"}[5m]))`.
+- **Personal scoping.** Retrieval is limited by tenant (row-level security) *and* owner, so the assistant
+  only sees what you can see through the task API, never a colleague's tasks. Proof:
+  `AssistantRetrievalIsolationTest`.
+- **Prompt injection (threat #20).** Task text can carry instructions, so it reaches the model only inside
+  `<tasks>`/`<task id>` blocks (the question in `<question>`). A `<` that would open or close one of those tags
+  is replaced by a look-alike, and characters that hide text (bidi controls, zero-width characters and the
+  like) are dropped; ordinary text is unchanged. The system prompt says block content is data, the assistant
+  has **no tools**, and `retrievedTaskIds` come from retrieval, not the answer. Proof:
+  `AssistantPromptInjectionTest`. Residual: no prompt can guarantee a model ignores injected text, so an answer
+  about your own tasks can still be skewed.
+- **Indexing.** Embeddings are kept in sync from the Kafka task events by their own consumer group, which
+  reloads each task from Postgres; no embedding API is used.
+- **Cost.** The endpoint has its own stricter rate limit (`rate-limit.assistant-requests-per-minute`, 10).
+- **Resilience.** The OpenAI call has a retry on transient errors (never on 4xx), a circuit breaker, a read
+  timeout and a fallback, so a failing model returns a degraded `200` with the retrieved task ids instead of a
+  `500`.
+- **Observability.** One trace covers HTTP → `embedding` → `pg_vector query` → `chat`. Metrics:
+  `gen_ai_client_operation_seconds`, `gen_ai_client_token_usage_total` (by `gen_ai_token_type`),
+  `resilience4j_circuitbreaker_state` and `resilience4j_retry_calls_total`. Token cost:
+  `sum by (gen_ai_token_type) (rate(gen_ai_client_token_usage_total{gen_ai_system="openai"}[5m]))`.
 
-Configure in `application.properties` (chat via OpenAI, embeddings local, store managed by Flyway `V6`):
+## Configuration
 
 ```properties
 spring.ai.model.chat=openai
-spring.ai.model.embedding=transformers       # local ONNX; no embedding API
+spring.ai.model.embedding=transformers                  # local ONNX; no embedding API
 spring.ai.openai.api-key=${OPENAI_API_KEY:}
 spring.ai.openai.chat.options.model=gpt-4o-mini
-spring.ai.vectorstore.pgvector.initialize-schema=false   # the table + RLS come from Flyway
+spring.ai.vectorstore.pgvector.initialize-schema=false  # the table and its RLS come from Flyway (V6)
 ```
 
-> Requires `OPENAI_API_KEY` for the generation step. Embeddings, retrieval, and tenant/owner scoping work
-> without it; only the final answer needs the key.
+Only the final answer needs `OPENAI_API_KEY`. Without it the app **sends nothing to OpenAI**: it logs a warning
+at startup and answers with the degraded message, while embedding and retrieval still work (threat #41,
+`ChatWithoutApiKeyTest`).
 
-**Key handling (threat #38).** A leaked key means someone else spends your money, so:
-- Use a **project-scoped** OpenAI key with a **monthly budget limit** set in the OpenAI dashboard. A leak
-  then costs at most that limit.
-- The key is never in the jar (`${OPENAI_API_KEY:}`, checked by `CredentialsNotInJarTest`). On Kubernetes it
-  arrives via the SealedSecret, or for a plain `helm install` via a private values file, never `--set`.
-- The app never logs it: the chat fallback logs only the exception class. Actuator exposes only
-  health, info and prometheus, never `/env`.
-- To rotate: revoke the key in the OpenAI dashboard, re-seal `OPENAI_API_KEY` (see [Secrets](deployment.md#-secrets-sealed-secrets)),
-  bump `secrets.revision`, and apply.
+## Key handling (threat #38)
+
+- Use a **project-scoped** OpenAI key with a **monthly budget limit**, so a leaked key costs at most that.
+- The key is never in the jar (`CredentialsNotInJarTest`). On Kubernetes it arrives through the SealedSecret,
+  or for a plain `helm install` through a private values file, never `--set`.
+- It's never logged (the chat fallback logs only the exception class), and actuator doesn't expose `/env`.
+- To rotate: revoke it in the OpenAI dashboard, re-seal `OPENAI_API_KEY` (see
+  [Secrets](deployment.md#-secrets-sealed-secrets)), bump `secrets.revision` and apply.

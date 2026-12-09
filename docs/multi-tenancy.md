@@ -3,21 +3,21 @@
 [← Back to the README](../README.md)
 
 Tasks and users are scoped to a tenant via a `tenant_id` column, and isolation is enforced by **PostgreSQL
-row-level security** — at the database layer, not just in application code. Even a query that forgets its
-`WHERE` clause (or a future bug) physically cannot return another tenant's rows.
+row-level security**, in the database rather than only in application code: even a query that forgets its
+`WHERE` clause can't return another tenant's rows.
 
 **How a request's tenant reaches the database:**
 
 ```
 JWT  tenant_id claim
   → TenantFilter            (reads the claim, binds it to a request-scoped TenantContext)
-  → TenantTransactionManager(at the start of every transaction runs
-                             set_config('app.current_tenant', …, true), transaction-scoped, so
-                             PostgreSQL drops it at commit/rollback and a pooled connection never
-                             carries a tenant into the next request, threat #25; repositories
-                             default to read-only transactions so no query runs without one)
+  → TenantTransactionManager(set_config('app.current_tenant', …, true) at the start of every transaction)
   → RLS policy              (USING / WITH CHECK: tenant_id = current_setting('app.current_tenant'))
 ```
+
+The setting is transaction-scoped, so PostgreSQL drops it at commit or rollback and a pooled connection never
+carries a tenant into the next request (threat #25, `TenantConnectionLeakTest`). Repositories default to
+read-only transactions, so no query runs without one.
 
 Every relation the app's `app_rls` role can reach is a table with RLS enabled and a policy; it owns nothing,
 gets no automatic grants on new tables (each migration grants what the app needs), and can't touch Flyway's
@@ -29,10 +29,9 @@ mapper (see `keycloak/realm-export.json`). `current_setting('app.current_tenant'
 when unset, so a missing tenant context matches **no rows** (default deny) rather than erroring.
 
 A missing tenant also **fails closed** for writes. `TenantFilter` rejects an authenticated `/api/**`
-request whose JWT has no usable `tenant_id` with **403** (browser sessions never authenticate `/api/**`;
-they get `401`). Otherwise such callers would run under the internal `__unresolved__` sentinel: reads
-would see nothing, but writes would succeed. As a database backstop, `V10` adds
-`CHECK (tenant_id <> '__unresolved__')` to every tenant-scoped table.
+request whose JWT has no usable `tenant_id` with **403** (threat #52); otherwise it would run under the
+internal `__unresolved__` placeholder tenant. As a database backstop, `CHECK (tenant_id <> '__unresolved__')`
+rejects that value on new writes (`V10`: tasks, users, audit_log, vector_store; `V15`: outbox).
 
 **Two database roles** make this airtight (RLS does not apply to a table's owner or a superuser):
 
@@ -41,10 +40,9 @@ would see nothing, but writes would succeed. As a database backstop, `V10` adds
 | `app_rls` | the application at runtime | non-owner, DML only | **enforced** |
 | `taskuser` | Flyway migrations | owner / superuser | bypassed (so migrations run) |
 
-The app connects as the least-privilege `app_rls` role (`spring.datasource.*`), while Flyway connects as the
-privileged owner (`spring.flyway.user`). The `app_rls` role, its grants, and the policies are created in the
-`V5__enable_rls.sql` migration. In Kubernetes these two roles' credentials are kept apart at the pod level
-too — Flyway runs in its own migration Job, not the long-running app pod (see the Helm section of [Deployment](deployment.md)).
+The app connects as `app_rls` (`spring.datasource.*`); Flyway connects as the owner (`spring.flyway.user`).
+On Kubernetes the two are kept apart by pod too: Flyway runs in its own migration Job, so the app pod never
+holds the owner's credentials (threat #18; see [Deployment](deployment.md)).
 
 `TenantIsolationTest` connects the app as `app_rls` and proves isolation holds — including cases where the
 same owner exists in two tenants, so only RLS (not the owner filter) can block cross-tenant access.

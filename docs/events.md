@@ -2,42 +2,34 @@
 
 [← Back to the README](../README.md)
 
-Task events aren't sent to Kafka directly (a best-effort send can be lost if the broker is momentarily
-down — and here that would mean a task never gets embedded). Instead they use the **outbox pattern**.
-
-Events carry **ids only** — `taskId`, `tenantId`, `eventType`, `timestamp` — never the title, description
-or owner (threats #33, #35): they pass through the outbox, Kafka, the dead-letter topic and kafka-ui, none
-of which has row-level security. Consumers reload the task from the database (tenant-scoped) when they
-need its content, and `V16` stripped the text from events staged before (deleting V15's leftover
-`__unresolved__` rows first: V15's `NOT VALID` CHECK rejects updating them). `task-events` and its
-dead-letter topic keep events for **7 days**, enforced on the topics at startup
-(`spring.kafka.admin.modify-topic-configs`), so events published before they became ids-only age out too.
-Segments roll daily so the 7 days isn't stretched by a week-long active segment. Failed events are
-dead-lettered to `task-events.DLT` with only the class names of the exception and its cause as headers (no
-message or stack trace); a record failing on the dead-letter topic itself is dropped rather than sent to an
-undeclared `.DLT.DLT`; and the DLT consumer logs ids, not the record. During a rolling upgrade, pods still on
-older code may stage text payloads after `V16` ran; the relay re-serializes every payload through the
-ids-only `TaskEvent`, so Kafka still only receives ids, and those outbox rows are pruned after 72h. (This Spring Kafka dead-letters to
-`<topic>-dlt` by default, which nothing consumed; `DeadLetterFlowTest` covers the real path.)
+Task changes publish events to Kafka through the **outbox pattern**, not a direct send, which could be lost
+while the broker is down (and a lost event means a task never reaches the search index or the assistant).
 
 ```
 TaskService.<create|update|delete>  (@Transactional)
-  ├── task change      ┐ one atomic DB transaction — both commit, or neither
+  ├── task change      ┐ one database transaction: both commit, or neither
   └── outbox row       ┘
 OutboxRelay  (@Scheduled)  claim unpublished rows (FOR UPDATE SKIP LOCKED) → send to Kafka → mark published
 ```
 
-- **No lost events** — the event is durably staged with the task change; if Kafka is down the row stays
-  unpublished and the relay retries on the next poll (verified by stopping Kafka, creating a task, and
-  watching it publish on recovery).
-- **Safe concurrent relaying** — `FOR UPDATE SKIP LOCKED` lets multiple instances relay without double-publishing.
-- **Tenant-isolated** — outbox rows carry the task's `tenant_id` and the table has RLS (`V14`, relay functions `V15`, threat #21):
-  request code can only insert events for its own tenant and can't read any, since payloads hold task
-  titles and descriptions (`app_rls` has no SELECT/UPDATE/DELETE grant on it at all). The relay works
-  only through owner-run `SECURITY DEFINER` functions that claim pending rows, mark one published, and
-  prune on a fixed 72h retention, so no code path can read published history or rewrite arbitrary rows.
-  New rows can't carry the `__unresolved__` sentinel tenant.
-- **At-least-once** — a crash between send and mark-published may redeliver; consumers are idempotent
-  (embedding upsert/delete by deterministic id), so that's safe.
-- Published rows are pruned by a scheduled cleanup; `outbox_published_total` / `outbox_publish_failed_total`
-  are exposed to Prometheus.
+- **No lost events.** The event is staged with the change, so both commit or neither
+  (`OutboxAtomicityTest`); events reach Kafka (`TaskEventIntegrationTest`). If Kafka is down the row stays
+  unpublished and the relay retries on its next poll (checked live by stopping Kafka; no automated test).
+- **At-least-once.** A crash between sending and marking may resend an event; consumers are idempotent, so
+  that's safe. `FOR UPDATE SKIP LOCKED` lets several instances relay without double-publishing.
+- **Ids only (threats #33, #35).** Events carry `taskId`, `tenantId`, `eventType` and `timestamp`, never task
+  text, because they pass through the outbox, Kafka, the dead-letter topic and kafka-ui, none of which has
+  row-level security. Consumers reload the task from Postgres under the event's tenant. The relay
+  re-serializes every payload through the ids-only `TaskEvent`, so even a row staged by older code during a
+  rolling upgrade reaches Kafka without text.
+- **Tenant-isolated outbox (threat #21).** Request code may only insert events for its own tenant and can't
+  read the table. The relay works only through owner-run `SECURITY DEFINER` functions that claim pending
+  rows, mark one published and prune published rows after 72h. Proof: `OutboxTenantIsolationTest`.
+- **Dead letters.** An event that keeps failing goes to `task-events.DLT`, with only the exception's class
+  names as headers (no message or stack trace, which can hold SQL or task text); a record failing on the
+  dead-letter topic itself is dropped, and the DLT consumer logs ids only. Proof: `DeadLetterFlowTest`,
+  `DeadLetterHeadersTest`.
+- **Retention.** `task-events` and the dead-letter topic keep events 7 days with daily segments, re-applied
+  at every startup so a broker-wide change can't extend it; this also ages out events published before
+  they became ids-only. Proof: `DeadLetterTopicRetentionTest`.
+- **Metrics.** `outbox_published_total` and `outbox_publish_failed_total`.

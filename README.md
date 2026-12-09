@@ -85,7 +85,7 @@ and how each fix is proven.
 `docker-compose up -d`
 
 A one-shot `kafka-init` container runs first and exits 0 — it seeds Kafka's SASL credentials before the
-broker starts (see [Kafka authentication](docs/security-hardening.md#-kafka-authentication-saslscram)), so this is expected.
+broker starts (see [Kafka authentication](docs/security-hardening.md#-kafka-authentication)), so this is expected.
 
 ###  ▶️ Run Application
 `./mvnw spring-boot:run`
