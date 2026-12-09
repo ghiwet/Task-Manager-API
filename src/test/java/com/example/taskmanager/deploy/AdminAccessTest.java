@@ -88,7 +88,7 @@ class AdminAccessTest {
         assertThat(argocd).as("initial admin secret still deleted").contains("kubectl delete secret argocd-initial-admin-secret");
     }
 
-    private static String deploymentBlock(String tf, String name) {
+    static String deploymentBlock(String tf, String name) {
         int start = tf.indexOf("resource \"kubernetes_deployment\" \"" + name + "\"");
         assertThat(start).as("deployment %s", name).isNotNegative();
         return block(tf, start);

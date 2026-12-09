@@ -118,24 +118,20 @@ most half of it (`BackingServiceResourcesTest`); the chart sets memory for the a
 Give Docker 8 GB and **stop the compose stack** while kind runs: the pods request about 5.5 GiB, and two
 stacks in one 8 GB VM hit out-of-memory kills.
 
-**Rolling a backing service after its Secret or ConfigMap changes.** Some backing services' pod
-templates carry the resourceVersion of a Secret or ConfigMap, which Terraform only learns once the apply
-that changes it has run. So the first `terraform apply` updates the Secret or ConfigMap and usually
-succeeds **without** rolling the pod (or fails with "Provider produced inconsistent final plan"); the next
-apply rolls it. A successful first apply is not the end: re-run `terraform apply` until the plan no longer
-changes any backing Deployment's `task-manager/*-version` annotation. (Keycloak can already restart in the
-first apply when the `keycloak-admin` Secret gains or loses a key, since its env is built from those keys.)
-This covers:
+**Restarting a backing service after its Secret or ConfigMap changes.** The Deployments list that data in
+`lifecycle.replace_triggered_by`, so the plan already shows the pod being replaced and a **single
+`terraform apply`** does it; nothing derived from a secret goes into pod metadata.
 
-| Pod | Rolls on the next apply after a change to |
+| Pod | Replaced in the same apply as a change to |
 |---|---|
 | Redis | `redis-auth` Secret, `redis-acl` ConfigMap (start script) |
-| Elasticsearch | `elasticsearch-app` Secret, `elasticsearch-security` ConfigMap |
+| Elasticsearch | `elasticsearch-app` Secret, `elasticsearch-security` ConfigMap (start script, role) |
 | Kafka | `kafka-app-scram` Secret |
 | Keycloak | `keycloak-admin` Secret |
 
-Nothing restarts Postgres (`postgres-owner` Secret), Kafka (its JAAS ConfigMap) or Keycloak (its realm
-ConfigMap) on a change.
+Kafka's JAAS ConfigMap and Keycloak's realm ConfigMap stay manual (`kubectl -n task-manager rollout restart
+deploy/<name>`), since those restarts drop topics or sign every user out. Postgres never restarts on a change
+(see below): a changed `postgres-owner` value only matters for a new database.
 
 > **On kind, a restart loses the pod's data.** No backing service has a persistent volume (Kafka's data is
 > an `emptyDir`): restarting Postgres loses the database, Kafka its topics including undelivered events,
@@ -143,10 +139,10 @@ ConfigMap) on a change.
 > and password-change counters. Keycloak re-imports its realm with **new signing keys**, so every issued token
 > stops validating and all users are signed out; console changes and lockout state are lost too.
 > So never restart Postgres to apply a new `postgres-owner` value: change the password in the running
-> database instead (step 4 of *If the private key may have leaked* below). Any other change to the Postgres
-> Deployment (its image pin, resources) also replaces the pod and wipes the database, so don't combine one
-> with real data. After a Kafka JAAS or Keycloak realm change, `kubectl -n task-manager rollout restart
-> deploy/<name>` applies it. After any Kafka restart, also run `kubectl -n task-manager rollout restart
+> database instead (step 4 of *If the private key may have leaked* below). Any change to the Postgres
+> Deployment itself (its image pin, resources) replaces the pod and wipes the database, so don't make one
+> with real data. Elasticsearch's restart empties its index: existing tasks reappear in search only once they
+> change. After any Kafka restart, run `kubectl -n task-manager rollout restart
 > deploy/task-manager-task-manager`: the broker comes back empty, and only an app start re-creates
 > `task-events` and the dead-letter topic with their configured retention.
 
@@ -301,18 +297,15 @@ before anything sealed with it is deployed.
    so set the new value in the running database right before the first apply below (the migration Job
    that needs it runs after that apply). `\password` prompts, so nothing lands in history:
    `kubectl -n task-manager exec -it deploy/postgres -- psql -U taskuser -d taskdb -c '\password taskuser'`.
-5. **`terraform apply`, and repeat until no backing Deployment's `task-manager/*-version` annotation
-   changes**, back to back (see *Rolling a backing service* above). Across those applies: the backing
-   services' Secrets and the Application update; Argo
-   CD syncs the re-sealed Secrets; the migration Job re-runs with the new Flyway password and sets the new
-   `app_rls` one; the app pods roll onto the new credentials; and Redis, Elasticsearch, Kafka and Keycloak
-   restart onto theirs. If an apply stops early on "inconsistent final plan", the steps after it (the
-   Application among them) wait for the next run. Until the last apply the app and those services
-   disagree, so Redis, search, Kafka publishing and Keycloak logins fail; keep the window short. On kind
-   those restarts also drop Kafka's undelivered events, the search index and Redis's counters, and sign
-   every user out (see the note above), so rotate when the app is idle. Finish with
-   `kubectl -n task-manager rollout restart deploy/task-manager-task-manager` so the app re-creates the
-   Kafka topics on the restarted broker.
+5. **`terraform apply`.** It updates the Secrets and the Application and replaces Redis, Elasticsearch,
+   Kafka and Keycloak onto their new credentials; Argo CD then syncs the re-sealed Secrets, the migration
+   Job re-runs with the new Flyway password and sets the new `app_rls` one, and the app pods roll. The apply
+   doesn't wait for Argo CD, so until the app has rolled (minutes: Argo CD polls about every 3 minutes, then
+   the Job runs) it and those services disagree on credentials, and Redis, search, Kafka publishing and
+   Keycloak logins fail. On kind the restarts also drop Kafka's undelivered events, the search index
+   and Redis's counters, and sign every user out (see the note above), so rotate when the app is idle.
+   Finish with `kubectl -n task-manager rollout restart deploy/task-manager-task-manager` so the app
+   re-creates the Kafka topics on the restarted broker.
 
 Old SealedSecrets in git history then decrypt only to retired values.
 
@@ -355,8 +348,7 @@ Bug fixes; no configuration changes.
   `--import-realm` skips a realm that already exists, so an existing Keycloak keeps the old secret.
   Recreate it: `docker compose up -d --force-recreate keycloak` on compose. On kind, changing the
   `keycloak-admin` Secret restarts it once `terraform apply` has been re-run until its
-  `task-manager/*-version` annotation stops changing (see *Rolling a backing service*); that restart signs
-  every user out. The bootstrap admin now uses `KC_BOOTSTRAP_ADMIN_*`, not the deprecated `KEYCLOAK_ADMIN*`.
+  `task-manager/*-version` annotation stops changing; that restart signs every user out. The bootstrap admin now uses `KC_BOOTSTRAP_ADMIN_*`, not the deprecated `KEYCLOAK_ADMIN*`.
 - **Client secret.** The app's `KEYCLOAK_CLIENT_SECRET` is no longer in the jar, and startup fails if it's
   missing. Supply it (`config/` locally, the SealedSecret or `secrets.keycloakClientSecret` in Helm) and
   keep it equal to Keycloak's `REALM_SPRINGBOOT_APP_SECRET`.

@@ -23,8 +23,8 @@ password, so lockouts don't reveal which usernames exist (threat #1). Admins unl
 
 > An existing Keycloak keeps its old realm: `--import-realm` skips realms that already exist. To pick up a
 > realm change, recreate it: `docker compose up -d --force-recreate keycloak` on compose,
-> `kubectl -n task-manager rollout restart deploy/keycloak` on kind (nothing restarts it automatically for a
-> realm change, and the restart signs everyone out), or edit the realm in the admin console.
+> `kubectl -n task-manager rollout restart deploy/keycloak` on kind (a realm change doesn't restart it, and the
+> restart signs everyone out), or edit the realm in the admin console.
 
 ## 🔁 Redirect URIs and CORS
 

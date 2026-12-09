@@ -173,11 +173,19 @@ resource "kubernetes_secret" "redis_auth" {
   }
 }
 
+# Restarts on a changed credential or start script: each Deployment below lists that data in
+# lifecycle.replace_triggered_by, which Terraform decides at plan time, so one apply replaces the pod and
+# nothing derived from a secret (a hash, a resourceVersion) goes into pod metadata. Postgres has none (a
+# replacement wipes its data); Kafka's JAAS file and Keycloak's realm stay manual (rollout restart), since
+# those restarts drop topics or sign every user out.
 resource "kubernetes_deployment" "redis" {
   metadata {
     name      = "redis"
     namespace = var.namespace
     labels    = local.redis
+  }
+  lifecycle {
+    replace_triggered_by = [kubernetes_secret.redis_auth.data, kubernetes_config_map.redis_acl.data]
   }
   spec {
     replicas = 1
@@ -187,11 +195,6 @@ resource "kubernetes_deployment" "redis" {
     template {
       metadata {
         labels = local.redis
-        # Restart on a changed password: the Secret's resourceVersion, not a hash of the password.
-        annotations = {
-          "task-manager/redis-auth-version" = kubernetes_secret.redis_auth.metadata[0].resource_version
-          "task-manager/redis-acl-version"  = kubernetes_config_map.redis_acl.metadata[0].resource_version
-        }
       }
       spec {
         volume {
@@ -294,6 +297,9 @@ resource "kubernetes_deployment" "elasticsearch" {
     namespace = var.namespace
     labels    = local.elasticsearch
   }
+  lifecycle {
+    replace_triggered_by = [kubernetes_secret.elasticsearch_app.data, kubernetes_config_map.elasticsearch_security.data]
+  }
   spec {
     replicas = 1
     # Single replica, no persistent data: replace the pod instead of surging a second fully-reserved one.
@@ -302,11 +308,6 @@ resource "kubernetes_deployment" "elasticsearch" {
     template {
       metadata {
         labels = local.elasticsearch
-        # Restart on a changed password or role file (resourceVersions, not hashes of the password).
-        annotations = {
-          "task-manager/elasticsearch-app-version"      = kubernetes_secret.elasticsearch_app.metadata[0].resource_version
-          "task-manager/elasticsearch-security-version" = kubernetes_config_map.elasticsearch_security.metadata[0].resource_version
-        }
       }
       spec {
         volume {
@@ -429,6 +430,9 @@ resource "kubernetes_deployment" "kafka" {
     namespace = var.namespace
     labels    = local.kafka
   }
+  lifecycle {
+    replace_triggered_by = [kubernetes_secret.kafka_app_scram.data]
+  }
   spec {
     replicas = 1
     # Single replica, no persistent data: replace the pod instead of surging a second fully-reserved one.
@@ -437,9 +441,6 @@ resource "kubernetes_deployment" "kafka" {
     template {
       metadata {
         labels = local.kafka
-        # Restart (and re-seed) the broker when the Secret changes; its resourceVersion, not a hash of
-        # the password, which anyone who can read pods could brute-force.
-        annotations = { "task-manager/kafka-app-scram-version" = kubernetes_secret.kafka_app_scram.metadata[0].resource_version }
       }
       spec {
         volume {
@@ -602,6 +603,9 @@ resource "kubernetes_deployment" "keycloak" {
     namespace = var.namespace
     labels    = local.keycloak
   }
+  lifecycle {
+    replace_triggered_by = [kubernetes_secret.keycloak_admin.data]
+  }
   spec {
     replicas = 1
     # Single replica, no persistent data: replace the pod instead of surging a second fully-reserved one.
@@ -610,8 +614,6 @@ resource "kubernetes_deployment" "keycloak" {
     template {
       metadata {
         labels = local.keycloak
-        # A new admin password restarts the pod (its realm is in-memory, so it bootstraps again).
-        annotations = { "task-manager/keycloak-admin-version" = kubernetes_secret.keycloak_admin.metadata[0].resource_version }
       }
       spec {
         container {
